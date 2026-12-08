@@ -100,7 +100,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
         # py_canoe 的 CANoe 只有 quit() 没有 close()；且属性访问在 _safe_call
         # 求值参数时就会抛 AttributeError，接不住，故不可写 _safe_call(app.close, ...)
         _safe_call(app.set_configuration_modified, False, slog=slog)
-        _safe_call(app.quit, COM_TIMEOUT_S, slog=slog)
+        _quit_canoe(app, slog)
         slog(f"CANoe 任务耗时 {time.time() - started:.1f}s")
 
 
@@ -218,6 +218,19 @@ def _set_env_vars(app, params, slog) -> None:
             app.set_environment_variable_value(p.name, p.value)
         except Exception as ex:
             slog(f"!! 设置环境变量 {p.name} 失败: {type(ex).__name__}: {ex}")
+
+
+def _quit_canoe(app, slog: Log) -> None:
+    """退出 CANoe（兼容不同 py_canoe 版本的 quit 签名：带/不带 timeout 参数）。"""
+    try:
+        app.quit(timeout=COM_TIMEOUT_S)
+        return
+    except TypeError:
+        pass  # 旧版 quit() 不接受 timeout，回退裸调用
+    except Exception as ex:
+        slog(f"（容错）quit 失败: {type(ex).__name__}: {ex}")
+        return
+    _safe_call(app.quit, slog=slog)
 
 
 def _safe_call(fn, *args, slog: Log | None = None) -> bool:

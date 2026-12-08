@@ -225,6 +225,12 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
         return _build_script(cfg_path, app)
     finally:
         try:
-            app.quit(timeout=30)  # 同样给足超时，避免关闭假失败
+            # enable_events=False 时没有事件汇，OnQuit 回调不会置位 QUIT，
+            # quit() 会白等到超时（py_canoe 缺陷）——先置位跳过无效等待
+            app.application_events.QUIT = True
+        except Exception:
+            pass
+        try:
+            app.quit(timeout=5)  # 置位成功则立即返回；置位失败最多等 5s
         except Exception:
             pass
