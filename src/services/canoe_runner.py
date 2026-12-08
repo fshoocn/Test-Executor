@@ -95,8 +95,9 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
         )
     finally:
         # 参考脚本不清理；UI 工具会反复运行，需关闭会话并防止勾选写回 cfg
+        # py_canoe 的 CANoe 只有 quit() 没有 close()；且属性访问在 _safe_call
+        # 求值参数时就会抛 AttributeError，接不住，故不可写 _safe_call(app.close, ...)
         _safe_call(app.set_configuration_modified, False, slog=slog)
-        _safe_call(app.close, slog=slog)
         _safe_call(app.quit, slog=slog)
         slog(f"CANoe 任务耗时 {time.time() - started:.1f}s")
 

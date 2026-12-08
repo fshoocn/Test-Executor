@@ -48,9 +48,6 @@ class FakeApp:
         self.calls.append(("get_result", module_name))
         return self.results.get(module_name, {"test_cases": []})
 
-    def close(self):
-        self.calls.append(("close",))
-
     def quit(self):
         self.calls.append(("quit",))
 
@@ -179,10 +176,10 @@ def test_run_canoe_task_end_to_end(monkeypatch, tmp_path):
     # 每模块一轮完整会话（模块按名字排序，顺序确定）
     executes = [c for c in app.calls if c[0] == "execute"]
     assert executes == [("execute", "Mod A", ["c1"]), ("execute", "Mod B", ["c9"])]
-    # finally 清理：勾选不写回 cfg + close + quit
+    # finally 清理：勾选不写回 cfg + quit（py_canoe 无 close，quit 即关闭）
     assert ("set_configuration_modified", False) in app.calls
     kinds = [c[0] for c in app.calls]
-    assert kinds.index("close") < kinds.index("quit")
+    assert kinds[-1] == "quit"
 
 
 def test_run_canoe_task_all_skipped_fails(monkeypatch, tmp_path):

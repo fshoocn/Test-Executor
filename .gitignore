@@ -18,6 +18,7 @@ env/
 # Flet
 .flet/
 build/
+src/data/
 
 # IDE
 .idea/
