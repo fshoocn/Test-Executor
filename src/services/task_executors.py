@@ -1,0 +1,198 @@
+"""任务执行器扩展接口。
+
+新脚本类型只需实现 :class:`TaskExecutor` 并 :func:`register`，
+即可接入计划执行流程（顺序编排/失败策略/结果收集由 plan_runner 统一处理）。
+
+内置执行器：
+
+- :class:`PytestExecutor`：pytest 文件夹脚本（子进程 + JUnit 报告 + 输出日志留档）；
+- :class:`CanoeExecutor`：CANoe ``.cfg`` 工程（委托 services.canoe_runner，
+  执行流程对齐参考脚本 DA804_APP_UWB_NBU_Smoke_Test.py）。
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from pathlib import Path
+from typing import Protocol
+
+from models import CaseSet, EnvParam, ExecResult, Task
+from services import paths
+
+
+class TaskExecutor(Protocol):
+    """任务执行器接口。"""
+
+    kind: str
+
+    def supports(self, task: Task) -> bool:
+        """判断本执行器是否支持该任务（按脚本路径/类型识别）。"""
+        ...
+
+    def run(self, task: Task, params: list[EnvParam], log) -> ExecResult:
+        """执行任务，返回 ExecResult（成败/计数/说明 + 报告与日志产物路径）。"""
+        ...
+
+
+_registry: list = []
+
+
+def register(executor) -> None:
+    """注册执行器（按注册顺序匹配）。"""
+    _registry.append(executor)
+
+
+def find_executor(task: Task):
+    """按 supports() 找到该任务的执行器，找不到返回 None。"""
+    for executor in _registry:
+        if executor.supports(task):
+            return executor
+    return None
+
+
+class PytestExecutor:
+    """pytest 任务：子进程运行 pytest，JUnit XML 收集结果并留档产物。"""
+
+    kind = "pytest"
+
+    def supports(self, task: Task) -> bool:
+        return Path(task.script_path or "").suffix.lower() != ".cfg"
+
+    def run(self, task, params, log) -> ExecResult:
+        folder = Path(task.script_path or "")
+        log(f"[PYTEST] ==== pytest 任务开始：{task.name} ====")
+        if not folder.is_dir():
+            log(f"[PYTEST] !! 脚本文件夹不存在：{folder}")
+            return ExecResult(ok=False, message=f"脚本文件夹不存在：{folder}")
+
+        node_ids: list[str] = []
+        if task.case_keys:
+            mapping = self._node_id_map(folder)
+            for key in task.case_keys:
+                node_id = mapping.get(key)
+                if node_id:
+                    node_ids.append(node_id)
+                else:
+                    log(f"[PYTEST] !! 未匹配到用例 {key}（脚本内容可能已变化）")
+            log(f"[PYTEST] 用例映射：匹配 {len(node_ids)}/{len(task.case_keys)} 条")
+            if not node_ids:
+                log("[PYTEST] !! 筛选的用例均未匹配，任务无法执行")
+                return ExecResult(ok=False, message="筛选的用例均未匹配")
+        else:
+            log("[PYTEST] 未筛选用例，执行脚本文件夹下的全部用例")
+
+        env = dict(os.environ)
+        for p in params:
+            if p.name and p.value != "":
+                env[p.name] = p.value  # 计划内填写的环境变量注入执行进程
+                log(f"[PYTEST] 注入环境变量 {p.name}={p.value!r}")
+
+        # 产物留档：junit 报告 + pytest 输出（data/task_artifacts 下，锚定代码目录）
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        art_dir = (
+            paths.DATA_DIR
+            / "task_artifacts"
+            / f"pytest_{paths.safe_name(task.name)}_{stamp}"
+        )
+        art_dir.mkdir(parents=True, exist_ok=True)
+        xml_path = art_dir / "junit.xml"
+        output_path = art_dir / "output.log"
+        log(f"[PYTEST] 产物目录: {art_dir}")
+
+        cmd = [
+            sys.executable,
+            "-m",
+            "pytest",
+            *(node_ids or ["."]),
+            f"--junitxml={xml_path}",
+            "-q",
+            "--no-header",
+            "-p",
+            "no:cacheprovider",
+        ]
+        log(f"[PYTEST] 运行 pytest（{folder}），共 {len(node_ids) or '全部'} 个用例目标")
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(folder),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+        assert proc.stdout is not None
+        with open(output_path, "w", encoding="utf-8") as f_out:
+            for line in proc.stdout:
+                line = line.rstrip()
+                if line:
+                    log(f"  | {line}")
+                    f_out.write(line + "\n")
+        proc.wait()
+
+        total, passed, failed = self._parse_junit(xml_path)
+        ok = proc.returncode == 0
+        log(
+            f"[PYTEST] ==== pytest 任务结束：{'通过' if ok else '失败'}"
+            f"（用例 通过{passed} / 失败{failed} / 共{total}）===="
+        )
+        return ExecResult(
+            ok=ok,
+            passed=passed,
+            failed=failed,
+            total=total,
+            report_path=str(xml_path),
+            log_dir=str(art_dir),
+        )
+
+    def _node_id_map(self, folder: Path) -> dict[str, str]:
+        """把脚本的用例 key（文件/类/用例名）映射为 pytest node id。"""
+        from services import pytest_parser
+
+        script = pytest_parser.parse_pytest_folder(folder)
+        mapping: dict[str, str] = {}
+
+        def walk(cases, parts: list[str]) -> None:
+            for case in cases:
+                if isinstance(case, CaseSet):
+                    walk(case.cases, [*parts, case.title or case.name])
+                else:
+                    key_parts = [*parts, case.name]
+                    mapping["/".join(key_parts)] = "::".join(key_parts)
+
+        walk(script.cases, [])
+        return mapping
+
+    def _parse_junit(self, xml_path: Path) -> tuple[int, int, int]:
+        """解析 JUnit XML，返回（总数, 通过数, 失败数）。"""
+        try:
+            suite = ET.parse(xml_path).getroot()
+            if suite.tag == "testsuites" and len(suite):
+                suite = suite[0]
+            total = int(suite.get("tests", 0))
+            failed = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
+            return total, total - failed, failed
+        except (ET.ParseError, OSError, ValueError):
+            return 0, 0, 0
+
+
+class CanoeExecutor:
+    """CANoe 任务：委托 services.canoe_runner（流程对齐参考脚本，py-canoe API）。"""
+
+    kind = "canoe"
+
+    def supports(self, task: Task) -> bool:
+        return Path(task.script_path or "").suffix.lower() == ".cfg"
+
+    def run(self, task, params, log) -> ExecResult:
+        from services import canoe_runner
+
+        return canoe_runner.run_canoe_task(task, params, log)
+
+
+register(CanoeExecutor())
+register(PytestExecutor())

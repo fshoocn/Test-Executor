@@ -1,0 +1,21 @@
+[
+  {
+    "name": "测试",
+    "description": "测试",
+    "task_names": [
+      "冒烟用例",
+      "预刷写"
+    ],
+    "params": [
+      {
+        "name": "car_model",
+        "kind": "variable",
+        "value": "N801A"
+      }
+    ],
+    "task_failure": {
+      "预刷写": "stop",
+      "冒烟用例": "continue"
+    }
+  }
+]

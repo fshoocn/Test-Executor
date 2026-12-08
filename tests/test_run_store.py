@@ -1,0 +1,38 @@
+"""运行日志落盘测试：日志除进 UI / runs.json 外，还镜像到 run_logs/*.log 文件。"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from models import PlanRun
+from services import run_store
+
+
+def _fresh(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_store, "STORE_FILE", tmp_path / "runs.json")
+    monkeypatch.setattr(run_store, "LOG_DIR", tmp_path / "run_logs")
+    with run_store._lock:
+        run_store._runs.clear()
+        run_store._loaded = True
+
+
+def test_run_log_file_written_and_persisted(monkeypatch, tmp_path):
+    _fresh(monkeypatch, tmp_path)
+    run = PlanRun(plan_name="P1", started_at="2026-12-08T10:00:00")
+    run_store.begin(run)
+    run_store.append_log(run, "hello line test log")
+    run_store.finish(run)
+
+    p = Path(run.log_file)
+    assert p.is_file() and "P1" in p.name
+    text = p.read_text(encoding="utf-8")
+    assert "hello line test log" in text
+    assert "run log file" in text.lower() or "\u8fd0\u884c\u65e5\u5fd7\u6587\u4ef6" in text
+    # runs.json 持久化带 log_file，重启后也知道日志在哪
+    assert "log_file" in run_store.STORE_FILE.read_text(encoding="utf-8")
+
+
+def test_plan_run_log_file_roundtrip():
+    run = PlanRun(plan_name="P", log_file="a/b.log")
+    assert PlanRun.from_dict(run.to_dict()).log_file == "a/b.log"

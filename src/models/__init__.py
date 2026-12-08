@@ -1,0 +1,24 @@
+"""数据模型层：脚本与用例的实体类（纯数据，不依赖 flet）。"""
+
+from .case import Case, CaseSet, SingleCase, TestResult
+from .script import Script
+from .task import EnvParam, ParamKind, Task
+from .plan import FailureAction, TestPlan
+from .result import ExecResult, PlanRun, RunStatus, TaskResult
+
+__all__ = [
+    "Case",
+    "CaseSet",
+    "SingleCase",
+    "TestResult",
+    "Script",
+    "Task",
+    "EnvParam",
+    "ParamKind",
+    "TestPlan",
+    "FailureAction",
+    "ExecResult",
+    "PlanRun",
+    "RunStatus",
+    "TaskResult",
+]

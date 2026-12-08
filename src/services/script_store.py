@@ -1,0 +1,80 @@
+"""脚本数据持久化：解析结果存盘，供各页面共享使用。
+
+所有页面都通过本模块读写脚本数据（:func:`get_scripts` 等），
+修改会自动保存到 JSON 文件，应用重启后自动恢复。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from models import Script, Task, TestPlan
+from services import plan_store, task_store
+from services.json_store import JsonListStore
+
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+STORE_FILE = DATA_DIR / "scripts.json"
+
+_store = JsonListStore(STORE_FILE, Script.from_dict)
+
+
+def get_scripts() -> list[Script]:
+    """返回全部脚本（副本），首次调用时从磁盘加载。"""
+    return _store.list()
+
+
+def add_script(script: Script) -> None:
+    """追加一个脚本并保存。"""
+    _store.add(script)
+
+
+def update_script(index: int, script: Script) -> None:
+    """替换指定位置的脚本并保存。"""
+    _store.update(index, script)
+
+
+def delete_script(index: int) -> None:
+    """删除指定位置的脚本并保存。"""
+    _store.delete(index)
+
+
+def _task_uses_script(task: Task, script: Script) -> bool:
+    """任务是否引用该脚本（与任务页的匹配口径一致，兼容旧数据空路径）。"""
+    if task.script_name != script.name:
+        return False
+    if not task.script_path:
+        return True
+    return script.path is not None and task.script_path == str(script.path)
+
+
+def find_references(index: int) -> tuple[list[Task], list[TestPlan]]:
+    """找出引用指定脚本的任务，以及包含这些任务的计划（供删除前预览）。"""
+    script = _store.get(index)
+    tasks = [t for t in task_store.get_tasks() if _task_uses_script(t, script)]
+    names = {t.name for t in tasks}
+    plans = [p for p in plan_store.get_plans() if names & set(p.task_names)]
+    return tasks, plans
+
+
+def delete_script_with_refs(index: int) -> tuple[int, int]:
+    """删除脚本并级联删除引用它的任务、以及包含这些任务的计划。
+
+    返回（删除任务数, 删除计划数）。先删计划再删任务最后删脚本，
+    均按索引从大到小删除，避免索引错位。
+    """
+    tasks, plans = find_references(index)
+    names = {t.name for t in tasks}
+    plan_list = plan_store.get_plans()
+    for i in sorted(
+        (i for i, p in enumerate(plan_list) if set(p.task_names) & names),
+        reverse=True,
+    ):
+        plan_store.delete_plan(i)
+    task_list = task_store.get_tasks()
+    for i in sorted(
+        (i for i, t in enumerate(task_list) if t in tasks),
+        reverse=True,
+    ):
+        task_store.delete_task(i)
+    _store.delete(index)
+    return len(tasks), len(plans)

@@ -1,0 +1,96 @@
+"""脚本数据持久化与实体序列化的测试。"""
+
+from pathlib import Path
+
+from models import CaseSet, Script, SingleCase, TestResult
+from services import script_store
+from services.json_store import JsonListStore
+
+
+def _sample_script() -> Script:
+    return Script(
+        name="smoke",
+        description="冒烟测试",
+        path=Path("tests/smoke"),
+        cases=[
+            CaseSet(
+                title="test_a.py",
+                cases=[
+                    SingleCase(
+                        name="test_one",
+                        description="第一条",
+                        tags=["P0"],
+                        result=TestResult.PASSED,
+                    ),
+                    CaseSet(
+                        title="TestCls",
+                        cases=[SingleCase(name="test_two")],
+                    ),
+                ],
+            )
+        ],
+    )
+
+
+def test_models_round_trip():
+    script = _sample_script()
+    restored = Script.from_dict(script.to_dict())
+    assert restored == script
+
+
+def test_store_persists_across_reload(tmp_path, monkeypatch):
+    def fresh():
+        monkeypatch.setattr(
+            script_store,
+            "_store",
+            JsonListStore(tmp_path / "scripts.json", Script.from_dict),
+        )
+
+    fresh()
+    script_store.add_script(_sample_script())
+    script_store.update_script(0, _sample_script())
+    assert [s.name for s in script_store.get_scripts()] == ["smoke"]
+
+    # 模拟应用重启：全新实例应从磁盘恢复
+    fresh()
+    assert script_store.get_scripts() == [_sample_script()]
+
+    script_store.delete_script(0)
+    fresh()
+    assert script_store.get_scripts() == []
+
+
+def test_delete_script_cascades_tasks_and_plans(tmp_path, monkeypatch):
+    """删除脚本时，引用它的任务和包含这些任务的计划一并删除，无关的保留。"""
+    from models import Task, TestPlan
+    from services import plan_store, task_store
+
+    monkeypatch.setattr(
+        script_store, "_store", JsonListStore(tmp_path / "scripts.json", Script.from_dict)
+    )
+    monkeypatch.setattr(
+        task_store, "_store", JsonListStore(tmp_path / "tasks.json", Task.from_dict)
+    )
+    monkeypatch.setattr(
+        plan_store, "_store", JsonListStore(tmp_path / "plans.json", TestPlan.from_dict)
+    )
+
+    script = _sample_script()  # name="smoke", path=tests/smoke
+    script_store.add_script(script)
+    task_store.add_task(
+        Task(name="T-ref", script_name="smoke", script_path=str(script.path))
+    )
+    task_store.add_task(Task(name="T-other", script_name="other", script_path="x"))
+    plan_store.add_plan(TestPlan(name="P-ref", task_names=["T-ref", "T-other"]))
+    plan_store.add_plan(TestPlan(name="P-free", task_names=["T-other"]))
+
+    # 预览：引用脚本的任务 + 包含这些任务的计划
+    ref_tasks, ref_plans = script_store.find_references(0)
+    assert {t.name for t in ref_tasks} == {"T-ref"}
+    assert {p.name for p in ref_plans} == {"P-ref"}
+
+    n_tasks, n_plans = script_store.delete_script_with_refs(0)
+    assert (n_tasks, n_plans) == (1, 1)
+    assert script_store.get_scripts() == []
+    assert [t.name for t in task_store.get_tasks()] == ["T-other"]
+    assert [p.name for p in plan_store.get_plans()] == ["P-free"]

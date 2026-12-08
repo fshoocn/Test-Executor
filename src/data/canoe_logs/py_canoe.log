@@ -1,0 +1,12 @@
+2026-12-07 17:09:31,195 [PY_CANOE] [application.py:206] [INFO] pywin32 gencache path: C:\Users\FANSHU~1\AppData\Local\Temp\gen_py\3.14
+2026-12-07 17:09:47,564 [PY_CANOE] [application.py:368] [INFO] Opening CANoe configuration ...
+2026-12-07 17:09:52,082 [PY_CANOE] [application.py:377] [INFO] CANoe Configuration D:\securityproject_add6\ADD3\Sec_SecOC\Configurations\Sec_SecOC_all.cfg Opened
+2026-12-07 17:09:52,635 [PY_CANOE] [version.py:59] [INFO] CANoe Version Information:
+2026-12-07 17:09:52,635 [PY_CANOE] [version.py:61] [INFO]     full_name: Vector CANoe.ISO11783.J1939.CANopen.CAN.LIN.MOST.FlexRay.J1587.Ethernet.Car2x.AFDX.A429.AMD/XCP.Scope 18.5.31 /pro (View Only) 
+2026-12-07 17:09:52,635 [PY_CANOE] [version.py:61] [INFO]     name: CANoe 18 SP5 /pro
+2026-12-07 17:09:52,637 [PY_CANOE] [version.py:61] [INFO]     major: 18
+2026-12-07 17:09:52,637 [PY_CANOE] [version.py:61] [INFO]     minor: 5
+2026-12-07 17:09:52,637 [PY_CANOE] [version.py:61] [INFO]     build: 31
+2026-12-07 17:09:52,637 [PY_CANOE] [version.py:61] [INFO]     patch: 0
+2026-12-07 17:09:52,681 [PY_CANOE] [measurement.py:119] [ERROR] Error starting CANoe measurement: (-2147352567, '发生意外。', (0, 'Measurement::Start', 'Function is only available with valid application license.', '', 17171, -2147418113), None)
+2026-12-07 17:09:53,039 [PY_CANOE] [application.py:408] [INFO] CANoe Application Quit Successfully.

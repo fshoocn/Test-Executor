@@ -1,0 +1,133 @@
+"""执行结果实体：计划运行记录与任务执行结果。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+
+class RunStatus(str, Enum):
+    """任务/计划的执行状态。"""
+
+    PENDING = "pending"  # 待执行
+    RUNNING = "running"  # 执行中
+    PASSED = "passed"  # 通过
+    FAILED = "failed"  # 失败
+    STOPPED = "stopped"  # 因失败处理策略停止
+    SKIPPED = "skipped"  # 被跳过（前置任务失败）
+
+
+@dataclass
+class ExecResult:
+    """任务执行器产出：成败与计数 + 测试产物路径（报告文件 / 日志文件夹）。"""
+
+    __test__ = False  # 防止 pytest 把本实体当作测试类收集
+
+    ok: bool = False
+    passed: int = 0
+    failed: int = 0
+    total: int = 0
+    message: str = ""
+    report_path: str = ""  # 测试报告文件（多模块以；分隔）
+    log_dir: str = ""  # 测试生成的日志文件夹
+
+
+@dataclass
+class TaskResult:
+    """单个任务的执行结果。"""
+
+    __test__ = False  # 防止 pytest 把本实体当作测试类收集
+
+    name: str = ""
+    status: RunStatus = RunStatus.PENDING
+    total: int = 0  # 用例总数
+    passed: int = 0  # 通过数
+    failed: int = 0  # 失败数
+    duration: float = 0.0  # 耗时（秒）
+    message: str = ""
+    report_path: str = ""  # 测试报告文件
+    log_dir: str = ""  # 测试生成的日志文件夹
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "status": self.status.value,
+            "total": self.total,
+            "passed": self.passed,
+            "failed": self.failed,
+            "duration": self.duration,
+            "message": self.message,
+            "report_path": self.report_path,
+            "log_dir": self.log_dir,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "TaskResult":
+        try:
+            status = RunStatus(data.get("status", RunStatus.PENDING.value))
+        except ValueError:
+            status = RunStatus.PENDING
+        return cls(
+            name=data.get("name", ""),
+            status=status,
+            total=int(data.get("total", 0)),
+            passed=int(data.get("passed", 0)),
+            failed=int(data.get("failed", 0)),
+            duration=float(data.get("duration", 0.0)),
+            message=data.get("message", ""),
+            report_path=data.get("report_path", ""),
+            log_dir=data.get("log_dir", ""),
+        )
+
+
+@dataclass
+class PlanRun:
+    """一次测试计划的运行记录。"""
+
+    __test__ = False  # 防止 pytest 把本实体当作测试类收集
+
+    plan_name: str = ""
+    started_at: str = ""
+    finished_at: str = ""
+    status: RunStatus = RunStatus.PENDING
+    tasks: list[TaskResult] = field(default_factory=list)
+    logs: list[str] = field(default_factory=list)
+    log_file: str = ""
+
+    @property
+    def progress(self) -> tuple[int, int]:
+        """（已完成, 总任务数）。"""
+        done = sum(
+            1
+            for t in self.tasks
+            if t.status
+            not in (RunStatus.PENDING, RunStatus.RUNNING)
+        )
+        return done, len(self.tasks)
+
+    def to_dict(self) -> dict:
+        return {
+            "plan_name": self.plan_name,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "status": self.status.value,
+            "tasks": [t.to_dict() for t in self.tasks],
+            "logs": list(self.logs),
+            "log_file": self.log_file,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "PlanRun":
+        try:
+            status = RunStatus(data.get("status", RunStatus.PENDING.value))
+        except ValueError:
+            status = RunStatus.PENDING
+        return cls(
+            plan_name=data.get("plan_name", ""),
+            started_at=data.get("started_at", ""),
+            finished_at=data.get("finished_at", ""),
+            status=status,
+            tasks=[TaskResult.from_dict(t) for t in data.get("tasks", [])],
+            logs=list(data.get("logs", [])),
+            log_file=data.get("log_file", ""),
+        )
