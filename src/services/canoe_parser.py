@@ -97,15 +97,19 @@ def _module_cases(module) -> list[tuple[str, str, list]]:
     """读取测试模块的用例树节点 ``[(名字, 描述, [子节点])]``。
 
     优先使用 py_canoe 的 ``TestModule.get_all_test_cases()``（扁平结果，
-    无子节点）；读不到时经兼容垫片拿到保留测试组层级的嵌套结果。
+    无子节点）；CANoe 18.5 等类型库缺 Sequence 接口时，先探测
+    ``module.sequence`` 是否可用——不可用就跳过官方入口直接走兼容垫片，
+    避免触发 py_canoe 内部的报错日志（其 get_all_test_cases 吞异常后
+    只剩 ERROR 噪音）。保留测试组层级的嵌套结果也来自垫片。
     模块没有配置用例数据属正常，返回空列表。
     """
-    cases = _try(lambda: module.get_all_test_cases()) or {}
-    if cases:
-        return [
-            (str(name), str(_try(lambda c=case: c.title) or ""), [])
-            for name, case in cases.items()
-        ]
+    if _try(lambda: module.sequence) is not None:
+        cases = _try(lambda: module.get_all_test_cases()) or {}
+        if cases:
+            return [
+                (str(name), str(_try(lambda c=case: c.title) or ""), [])
+                for name, case in cases.items()
+            ]
     return _compat_fetch_cases(module)
 
 

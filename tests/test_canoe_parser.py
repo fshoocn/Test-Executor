@@ -22,6 +22,9 @@ class FakeModule:
         self.name = name
         self.full_name = full_name
         self._cases = cases or []
+        # 模拟健康版本可取 Sequence：探测通过后才走 get_all_test_cases
+        # （CANoe 18.5 类型库缺该属性时解析器会跳过官方入口走强类型回退）
+        self.sequence = object()
 
     def get_all_test_cases(self):
         return {c.name: c for c in self._cases}
@@ -183,3 +186,27 @@ def test_compat_shim_rescues_broken_wrap(monkeypatch):
     assert group.title == "组A"
     assert [c.name for c in group.cases] == ["tc_fix"]
     assert group.cases[0].description == "修复后"
+
+
+def test_module_cases_skips_official_api_without_sequence(monkeypatch):
+    """CANoe 18.5 缺 sequence 属性时跳过 get_all_test_cases（其必刷 ERROR 日志），直接走回退。"""
+    from services import canoe_parser
+
+    class BrokenModule:
+        name = "M"
+        called = False
+
+        @property
+        def sequence(self):
+            raise AttributeError("object has no attribute 'sequence'")
+
+        def get_all_test_cases(self):
+            BrokenModule.called = True
+            return {}
+
+    monkeypatch.setattr(
+        canoe_parser, "_compat_fetch_cases", lambda m: [("tc", "", [])]
+    )
+    nodes = canoe_parser._module_cases(BrokenModule())
+    assert not BrokenModule.called  # 官方入口未被惊动，不产生 ERROR 日志
+    assert nodes == [("tc", "", [])]
