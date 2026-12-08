@@ -34,6 +34,8 @@ LOG_TAG = "[CANOE]"
 
 STOP_INTERVAL_S = 5  # 参考脚本：stop_measurement 后等待 5s 再进入下一模块
 
+COM_TIMEOUT_S = 30  # open/start/stop/quit 超时：显式给 30s，不依赖库默认值（部署版仅 5s）
+
 # verdict 枚举（与参考脚本一致）
 NOT_AVAILABLE = 0
 PASSED = 1
@@ -98,7 +100,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
         # py_canoe 的 CANoe 只有 quit() 没有 close()；且属性访问在 _safe_call
         # 求值参数时就会抛 AttributeError，接不住，故不可写 _safe_call(app.close, ...)
         _safe_call(app.set_configuration_modified, False, slog=slog)
-        _safe_call(app.quit, slog=slog)
+        _safe_call(app.quit, COM_TIMEOUT_S, slog=slog)
         slog(f"CANoe 任务耗时 {time.time() - started:.1f}s")
 
 
@@ -108,8 +110,8 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
     结果收集必须在 stop_measurement 之前完成（COM 对象在 stop 后失效）。
     """
     slog(f"—— 模块 [{module_name}]：打开配置（{len(case_names)} 条勾选用例）")
-    app.open(cfg)
-    app.start_measurement()
+    app.open(cfg, timeout=COM_TIMEOUT_S)
+    app.start_measurement(timeout=COM_TIMEOUT_S)
     _set_env_vars(app, params, slog)  # 产品需求补充：计划环境变量（参考脚本没有）
     module_start = time.time()
     exec_args = f"module_name={module_name!r}, enable_test_cases={list(case_names)!r}"
@@ -155,7 +157,7 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
         slog(f"模块 [{module_name}] 测试报告: {report_path}")
 
     # 停止测量并等待（参考 run() 收尾）
-    app.stop_measurement()
+    app.stop_measurement(timeout=COM_TIMEOUT_S)
     time.sleep(STOP_INTERVAL_S)
 
     message = (

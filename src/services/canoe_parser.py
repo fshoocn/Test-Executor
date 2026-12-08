@@ -214,6 +214,7 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
                 visible=False,  # 无 GUI 方式打开，加快读取速度
                 auto_save=False,
                 prompt_user=False,
+                timeout=30,  # 库默认仅 5s，冷启动/首次生成 COM 类型库不够用
             )
         except Exception as ex:
             raise RuntimeError(
@@ -224,6 +225,6 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
         return _build_script(cfg_path, app)
     finally:
         try:
-            app.quit()
+            app.quit(timeout=30)  # 同样给足超时，避免关闭假失败
         except Exception:
             pass

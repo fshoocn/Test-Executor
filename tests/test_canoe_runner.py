@@ -23,16 +23,16 @@ class FakeApp:
         self.calls = []
         self.fail_start = False
 
-    def open(self, cfg):
-        self.calls.append(("open", cfg))
+    def open(self, cfg, timeout=None):
+        self.calls.append(("open", cfg, timeout))
 
-    def start_measurement(self):
-        self.calls.append(("start_measurement",))
+    def start_measurement(self, timeout=None):
+        self.calls.append(("start_measurement", timeout))
         if self.fail_start:
             raise RuntimeError("license required")
 
-    def stop_measurement(self):
-        self.calls.append(("stop_measurement",))
+    def stop_measurement(self, timeout=None):
+        self.calls.append(("stop_measurement", timeout))
 
     def set_configuration_modified(self, flag):
         self.calls.append(("set_configuration_modified", flag))
@@ -97,6 +97,10 @@ def test_run_one_module_follows_reference_flow(monkeypatch):
     assert [c[0] for c in app.calls] == [
         "open", "start_measurement", "execute", "get_result", "stop_measurement",
     ]
+    # open/start/stop 显式给足 30s 超时（部署版库默认 5s 会假失败）
+    assert ("open", "D:/cfg/x.cfg", 30) in app.calls
+    assert ("start_measurement", 30) in app.calls
+    assert ("stop_measurement", 30) in app.calls
     # 固定 enable：只把勾选用例传给 enable_test_cases；未勾选的 c2=NotAvailable 计跳过
     assert ("execute", "Mod A", ["c1", "c3"]) in app.calls
     assert res.ok and res.report_path == "R:/report.html" and res.passed == 2
