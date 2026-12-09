@@ -12,16 +12,14 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
-import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
 from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam
-from services import paths
+from services import paths, python_runtime
 
 
 class TaskExecutor(Protocol):
@@ -85,7 +83,13 @@ class PytestExecutor:
         else:
             log("[PYTEST] 未筛选用例，执行脚本文件夹下的全部用例")
 
-        env = dict(os.environ)
+        try:
+            python = python_runtime.pytest_python()
+        except RuntimeError as ex:
+            log(f"[PYTEST] !! {ex}")
+            return ExecResult(ok=False, message=str(ex))
+
+        env = python_runtime.subprocess_env(python)
         for p in params:
             if p.source == ParamSource.ENV and p.name and p.value != "":
                 env[p.name] = p.value  # 计划内填写的环境变量注入执行进程
@@ -105,7 +109,7 @@ class PytestExecutor:
         log(f"[PYTEST] 产物目录: {art_dir}")
 
         cmd = [
-            sys.executable,
+            python,
             "-m",
             "pytest",
             *option_args,
@@ -117,6 +121,7 @@ class PytestExecutor:
             "no:cacheprovider",
         ]
         log(f"[PYTEST] 运行 pytest（{folder}），共 {len(node_ids) or '全部'} 个用例目标")
+        log(f"[PYTEST] 执行命令: {subprocess.list2cmdline(cmd)}")
         proc = subprocess.Popen(
             cmd,
             cwd=str(folder),

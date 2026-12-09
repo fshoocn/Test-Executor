@@ -9,14 +9,13 @@
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from models import ParamKind
+from services import python_runtime
 
 _OPTION_LINE = re.compile(r"^  (--[\w-]+)(?:=(\{[^}]*\}|\S+))?(?:\s{2,}(.*))?$")
 _CONTINUATION = re.compile(r"^\s{4,}(\S.*)$")
@@ -71,9 +70,11 @@ def discover(folder: Path | str, timeout: int = 120) -> list[PytestOption]:
 
     加载失败（如 conftest 导入异常）时抛出 RuntimeError，携带输出末尾信息。
     """
-    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    python = python_runtime.pytest_python()
+    env = python_runtime.subprocess_env(python)
+    env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "--help"],
+        [python, "-m", "pytest", "--help"],
         cwd=str(folder),
         capture_output=True,
         text=True,

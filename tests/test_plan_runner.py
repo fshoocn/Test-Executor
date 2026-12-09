@@ -115,6 +115,7 @@ def test_pytest_task_execution(tmp_path, monkeypatch):
     assert not res.ok
     assert (res.total, res.passed, res.failed) == (2, 1, 1)
     assert any("pytest" in line for line in logs)
+    assert any("执行命令" in line and "-m pytest" in line for line in logs)
     # 产物：junit 报告 + 输出日志
     assert res.report_path.endswith("junit.xml") and Path(res.report_path).is_file()
     assert (Path(res.log_dir) / "output.log").is_file()

@@ -12,6 +12,7 @@ from services import (
     plan_runner,
     plan_service,
     plan_store,
+    python_runtime,
     run_store,
     task_store,
 )
@@ -420,6 +421,42 @@ def PlanView():
             names.discard(e.control.data)
         set_draft(replace(draft, notify_channels=sorted(names)))
 
+    def open_python_settings(e):
+        try:
+            effective = python_runtime.pytest_python()
+        except RuntimeError as ex:
+            effective = f"未解析（{ex}）"
+        path_field = ft.TextField(
+            label="Python 解释器路径（python.exe，需已安装 pytest）",
+            value=python_runtime.get_configured(),
+            hint_text="留空则自动使用当前解释器或 PATH 中的 python",
+            width=520,
+        )
+
+        def close(_=None):
+            ft.context.page.pop_dialog()
+
+        def save(_):
+            try:
+                python_runtime.set_configured(path_field.value or "")
+            except ValueError as ex:
+                show_message(str(ex), title="保存失败")
+                return
+            close()
+
+        ft.context.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Python 环境"),
+                content=ft.Column(
+                    [path_field, ft.Text(f"当前生效：{effective}", size=12, color=ft.Colors.GREY)],
+                    tight=True,
+                    width=520,
+                ),
+                actions=[btn("保存", save, primary=True), btn("取消", close)],
+            )
+        )
+
     cb = {
         "field": on_field,
         "task_toggle": on_task_toggle,
@@ -437,6 +474,7 @@ def PlanView():
         ft.Row(
             [
                 page_title("计划", expand=True),
+                btn("Python 环境", open_python_settings),
                 btn("新建计划", start_create, primary=True),
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
