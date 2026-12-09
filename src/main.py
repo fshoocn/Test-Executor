@@ -1,5 +1,6 @@
 import flet as ft
 
+from services import app_log
 from views import NotifyView, PlanView, ScriptView, TaskView, TestView
 
 # (route path, nav label, icon) — index 0 is the index route "/"
@@ -76,6 +77,7 @@ def App():
 
 
 def main(page: ft.Page):
+    app_log.setup()
     page.title = "冒烟测试"
     page.render_views(App)
 

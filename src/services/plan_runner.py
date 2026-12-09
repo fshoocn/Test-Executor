@@ -20,7 +20,7 @@ from models import (
     TaskResult,
     TestPlan,
 )
-from services import notify_service, plan_service, run_store, task_executors
+from services import app_log, notify_service, plan_service, run_store, task_executors
 
 
 def start_plan_run(plan: TestPlan, all_tasks: list[Task]) -> PlanRun:
@@ -41,8 +41,7 @@ def start_plan_run(plan: TestPlan, all_tasks: list[Task]) -> PlanRun:
 def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task]) -> None:
     """按顺序执行任务（供后台线程调用）。"""
 
-    def log(line: str) -> None:
-        run_store.append_log(run, f"[{datetime.now():%H:%M:%S}] {line}")
+    log = app_log.task_log(lambda line: run_store.append_log(run, line))
 
     log(f"开始执行计划「{plan.name}」，共 {len(ordered)} 个任务")
     aborted = False

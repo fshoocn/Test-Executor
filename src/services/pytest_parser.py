@@ -9,6 +9,10 @@ import ast
 from pathlib import Path
 
 from models import CaseSet, Script, SingleCase
+from models.case import count_cases
+from services import app_log
+
+logger = app_log.get_logger(__name__)
 
 # pytest 内置标记/装饰器，不当作业务标签
 _BUILTIN_MARKS = {
@@ -70,6 +74,7 @@ def _parse_test_file(path: Path, root: Path) -> CaseSet:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
     except (SyntaxError, OSError) as ex:
+        logger.warning("解析测试文件失败：%s（%s: %s）", path, type(ex).__name__, ex)
         case_set.description = f"解析失败: {ex}"
         return case_set
 
@@ -105,13 +110,29 @@ def parse_pytest_folder(folder: Path | str) -> Script:
     """
     folder = Path(folder)
     script = Script(name=folder.name, path=folder, description="pytest 测试用例")
+    logger.info("开始解析 pytest 脚本文件夹：%s", folder)
+    if not folder.is_dir():
+        logger.error("脚本文件夹不存在或不是目录：%s", folder)
+        return script
+    scanned = 0
     for file in sorted(folder.rglob("*.py")):
         if any(part.startswith(".") or part == "__pycache__" for part in file.parts):
             continue
         if not _is_test_file(file):
             continue
+        scanned += 1
         case_set = _parse_test_file(file, folder)
         # 屏蔽没有任何用例的文件
         if case_set.cases:
             script.cases.append(case_set)
+            logger.info("解析 %s：%d 条用例", case_set.title, count_cases(case_set.cases))
+        else:
+            logger.info("忽略 %s：未找到 test_ 开头的用例", file)
+    total = sum(count_cases(cs.cases) for cs in script.cases)
+    if scanned == 0:
+        logger.warning("未找到测试文件（test_*.py / *_test.py）：%s", folder)
+    logger.info(
+        "解析完成：扫描 %d 个测试文件，纳入 %d 个，共 %d 条用例",
+        scanned, len(script.cases), total,
+    )
     return script

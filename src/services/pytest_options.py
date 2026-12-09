@@ -15,7 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from models import ParamKind
-from services import python_runtime
+from services import app_log, python_runtime
+
+logger = app_log.get_logger(__name__)
 
 _OPTION_LINE = re.compile(r"^  (--[\w-]+)(?:=(\{[^}]*\}|\S+))?(?:\s{2,}(.*))?$")
 _CONTINUATION = re.compile(r"^\s{4,}(\S.*)$")
@@ -73,6 +75,7 @@ def discover(folder: Path | str, timeout: int = 120) -> list[PytestOption]:
     python = python_runtime.pytest_python()
     env = python_runtime.subprocess_env(python)
     env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    logger.info("pytest --help（%s）：解释器 %s", folder, python)
     proc = subprocess.run(
         [python, "-m", "pytest", "--help"],
         cwd=str(folder),
@@ -85,5 +88,10 @@ def discover(folder: Path | str, timeout: int = 120) -> list[PytestOption]:
     )
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-5:]
+        logger.error("pytest --help 返回码 %s：%s", proc.returncode, " | ".join(tail))
         raise RuntimeError("pytest --help 执行失败：" + " / ".join(tail))
-    return parse_help(proc.stdout)
+    options = parse_help(proc.stdout)
+    logger.info("pytest --help 解析出 %d 个自定义选项：%s", len(options), [o.name for o in options])
+    if not options:
+        logger.info("未找到 Custom options 段（conftest.py 可能未声明 pytest_addoption）：%s", folder)
+    return options

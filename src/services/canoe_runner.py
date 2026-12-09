@@ -23,10 +23,11 @@ from __future__ import annotations
 import os
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Callable
 
 from models import ExecResult
-from services import paths
+from services import app_log, paths
 
 Log = Callable[[str], None]
 
@@ -248,22 +249,17 @@ def _safe_call(fn, *args, slog: Log | None = None) -> bool:
 
 
 def _session_logger(task, plan_log: Log) -> Log:
-    """任务级 [CANOE] 日志：落到任务日志 + py_canoe 自身日志目录文件。"""
+    """任务级 [CANOE] 日志：落到任务日志 + py_canoe 自身日志目录文件（统一由 app_log.task_log 写入）。"""
     log_dir = _canoe_log_dir(task)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    session_file = os.path.join(log_dir, f"session_{stamp}.log")
+    session_file = Path(log_dir) / f"session_{stamp}.log"
+    log = app_log.task_log(plan_log, session_file)
 
-    def log(line: str) -> None:
-        stamped = f"{datetime.now():%H:%M:%S} {LOG_TAG} {line}"
-        plan_log(stamped)
-        try:
-            with open(session_file, "a", encoding="utf-8") as f:
-                f.write(stamped + "\n")
-        except OSError:
-            pass
+    def tagged(line: str) -> None:
+        log(f"{LOG_TAG} {line}")
 
-    log(f"py_canoe 日志目录: {log_dir}")
-    return log
+    tagged(f"py_canoe 日志目录: {log_dir}")
+    return tagged
 
 
 def _canoe_log_dir(task) -> str:

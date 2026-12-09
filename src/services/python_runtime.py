@@ -14,8 +14,9 @@ import shutil
 import sys
 from pathlib import Path
 
-from services import paths
+from services import app_log, paths
 
+logger = app_log.get_logger(__name__)
 SETTINGS_FILE = paths.DATA_DIR / "settings.json"
 _PY_EXE = re.compile(r"^python[\d.]*w?(\.exe)?$", re.IGNORECASE)
 
@@ -24,7 +25,10 @@ def get_configured() -> str:
     """应用内设置的 Python 解释器路径（未设置返回空串）。"""
     try:
         data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as ex:
+        logger.warning("读取设置文件失败（%s）：%s", SETTINGS_FILE, ex)
         return ""
     return str(data.get("python_path", "") or "")
 
@@ -45,12 +49,16 @@ def pytest_python() -> str:
     """返回用于执行 ``-m pytest`` 的解释器路径，无法解析时抛出 RuntimeError。"""
     configured = get_configured()
     if configured:
+        logger.info("pytest 解释器（应用设置）：%s", configured)
         return configured
     if _PY_EXE.match(Path(sys.executable).name):
+        logger.info("pytest 解释器（当前进程）：%s", sys.executable)
         return sys.executable
     found = shutil.which("python") or shutil.which("py")
     if found:
+        logger.info("pytest 解释器（PATH）：%s（当前进程 %s 不是 python 解释器）", found, sys.executable)
         return found
+    logger.error("无法解析 pytest 解释器：未设置路径，当前进程 %s 不是 python，PATH 中也没有 python/py", sys.executable)
     raise RuntimeError("未找到 Python 解释器：请在“计划”页的“Python 环境”中设置（需已安装 pytest）")
 
 

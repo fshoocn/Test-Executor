@@ -83,3 +83,8 @@ class CaseSet(Case):
             "title": self.title,
             "cases": [c.to_dict() for c in self.cases],
         }
+
+
+def count_cases(cases: list[Case]) -> int:
+    """递归统计用例数（集合内嵌套的子集合按其中的用例计）。"""
+    return sum(count_cases(c.cases) if isinstance(c, CaseSet) else 1 for c in cases)

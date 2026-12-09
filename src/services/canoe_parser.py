@@ -22,6 +22,10 @@ import time
 from pathlib import Path
 
 from models import CaseSet, Script, SingleCase
+from models.case import count_cases
+from services import app_log
+
+logger = app_log.get_logger(__name__)
 
 OPEN_TIMEOUT_S = 60  # 冷启动 CANoe + 大型工程加载的上限
 OPEN_GRACE_S = 15  # open 返回假值后的短加载宽限
@@ -248,6 +252,7 @@ def _build_script(cfg_path: Path, app) -> Script:
         path=cfg_path,
     )
     environments = _try(lambda: app.configuration.get_test_environments()) or {}
+    logger.info("CANoe 工程 %s：测试环境 %d 个", cfg_path.name, len(environments))
     seen: set[str] = set()
     for env in environments.values():
         for module_set in _env_case_sets(env):
@@ -255,9 +260,13 @@ def _build_script(cfg_path: Path, app) -> Script:
                 continue
             seen.add(module_set.title)
             script.cases.append(module_set)
+            logger.info("测试模块 %s：%d 条用例", module_set.title, count_cases(module_set.cases))
 
     if not any(set_.cases for set_ in script.cases):
+        logger.warning("CANoe 工程 %s 未读取到任何测试模块/用例（环境 %d 个）", cfg_path.name, len(environments))
         raise NoTestDataError("该工程中未读取到任何数据")
+    logger.info("CANoe 工程 %s 解析完成：%d 个测试模块，共 %d 条用例",
+                cfg_path.name, len(script.cases), count_cases(script.cases))
     return script
 
 
@@ -294,8 +303,8 @@ def _quit_canoe(canoe) -> None:
         except TypeError:
             canoe.quit()  # 旧版 quit() 不接受 timeout 参数
         return
-    except Exception:
-        pass
+    except Exception as ex:
+        logger.warning("CANoe 退出失败，改为断开 COM 会话（%s: %s）", type(ex).__name__, ex)
     _try(lambda: application.close())  # 退出失败：至少断开 COM 会话
 
 
@@ -336,9 +345,11 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
     if cfg_path.suffix.lower() != ".cfg":
         raise ValueError(f"请选择 CANoe 工程的 .cfg 文件：{cfg_path}")
 
+    logger.info("开始解析 CANoe 工程：%s", cfg_path)
     try:
         canoe = create_canoe_session()
     except ImportError as ex:
+        logger.error("缺少 py_canoe 库：%s", ex)
         raise RuntimeError("缺少 py_canoe 库，请先执行：pip install py-canoe") from ex
 
     application = None
@@ -347,11 +358,15 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
             if canoe.attach_to_active_application():
                 application = canoe.application
                 if _wait_configuration_loaded(canoe, cfg_path, 1):
+                    logger.info("已附着到已加载的目标工程，直接读取测试树")
                     return _build_script(cfg_path, application)
-        except (AttributeError, TypeError):
-            pass
-        except Exception:
-            pass
+                logger.info("已附着到 CANoe，但目标工程未加载，改为打开工程")
+            else:
+                logger.info("未发现已运行的 CANoe 应用，改为打开工程")
+        except (AttributeError, TypeError) as ex:
+            logger.info("附着 CANoe 失败（%s: %s），改为打开工程", type(ex).__name__, ex)
+        except Exception as ex:
+            logger.info("附着 CANoe 异常（%s: %s），改为打开工程", type(ex).__name__, ex)
 
         try:
             opened = canoe.open(
@@ -362,16 +377,20 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
                 timeout=OPEN_TIMEOUT_S,
             )
         except Exception as ex:
+            logger.error("打开 CANoe 工程失败（%s: %s）：%s", type(ex).__name__, ex, cfg_path)
             raise RuntimeError(
                 f"打开 CANoe 工程失败（需要 Windows 且已安装 Vector CANoe >= 11）：{ex}"
             ) from ex
         application = canoe.application
+        logger.info("打开工程返回 %s，等待配置加载（超时 %ss，宽限 %ss）", opened, OPEN_TIMEOUT_S, OPEN_GRACE_S)
         if not opened and not _wait_configuration_loaded(canoe, cfg_path, OPEN_GRACE_S):
+            logger.error("打开 CANoe 工程超时，目标配置未加载完成：%s", cfg_path)
             raise RuntimeError(
                 f"打开 CANoe 工程超时（{OPEN_TIMEOUT_S + OPEN_GRACE_S} 秒内未加载完成），"
                 f"为避免读到残缺的用例数据已中止解析：{cfg_path}"
             )
         if not _wait_configuration_loaded(canoe, cfg_path, OPEN_GRACE_S):
+            logger.error("CANoe 已打开，但目标配置仍未就绪：%s", cfg_path)
             raise RuntimeError(
                 f"CANoe 已打开，但目标配置未就绪：{cfg_path}"
             )
