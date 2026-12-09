@@ -7,13 +7,13 @@
 Run as a desktop app:
 
 ```bash
-uv run flet run
+uv run flet run -r
 ```
 
 Run as a web app:
 
 ```bash
-uv run flet run --web
+uv run flet run --web -r
 ```
 
 For more details on running the app, refer to the [Getting Started Guide](https://flet.dev/docs/).

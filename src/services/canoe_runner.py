@@ -60,7 +60,10 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
         return ExecResult(ok=False, message="勾选用例为空或无法从用例 key 解析出测试模块")
 
     log_dir = _canoe_log_dir(task)
-    app = CANoe(py_canoe_log_dir=log_dir)
+    try:
+        app = CANoe(py_canoe_log_dir=log_dir, clean_gen_py_cache=True)
+    except TypeError:
+        app = CANoe(py_canoe_log_dir=log_dir)
     started = time.time()
     passed = failed = total = 0
     report_paths: list[str] = []

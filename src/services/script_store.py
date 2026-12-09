@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from models import Script, Task, TestPlan
@@ -26,6 +27,17 @@ def get_scripts() -> list[Script]:
 def add_script(script: Script) -> None:
     """追加一个脚本并保存。"""
     _store.add(script)
+
+
+def save_imported_script(script: Script) -> int:
+    """保存导入结果；同一路径已有脚本时更新用例树并保留用户编辑的元数据。"""
+    if script.path is not None:
+        for index, existing in enumerate(_store.list()):
+            if existing.path == script.path:
+                _store.update(index, replace(existing, cases=script.cases))
+                return index
+    _store.add(script)
+    return len(_store.list()) - 1
 
 
 def update_script(index: int, script: Script) -> None:

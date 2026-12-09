@@ -166,7 +166,7 @@ def test_run_canoe_task_end_to_end(monkeypatch, tmp_path):
         }
     )
     fake_mod = types.ModuleType("py_canoe")
-    fake_mod.CANoe = lambda py_canoe_log_dir=None: app
+    fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
     monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
 
     logs = []
@@ -193,7 +193,7 @@ def test_run_canoe_task_all_skipped_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(canoe_runner, "_canoe_log_dir", lambda task: str(tmp_path))
     app = FakeApp(results={"Mod A": _result([{"name": "c1", "verdict": 0}])})
     fake_mod = types.ModuleType("py_canoe")
-    fake_mod.CANoe = lambda py_canoe_log_dir=None: app
+    fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
     monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
 
     res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)

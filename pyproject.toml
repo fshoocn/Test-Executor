@@ -12,6 +12,7 @@ dependencies = [
     "flet-shadcn-ui>=1.1.4",
     # CANoe 工程解析（py_canoe，依赖 Windows + Vector CANoe COM）
     "py-canoe>=26.5.0",
+    "typing-extensions>=4.12",
 ]
 
 [dependency-groups]

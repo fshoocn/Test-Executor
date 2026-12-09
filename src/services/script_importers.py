@@ -66,6 +66,6 @@ register(
         pick="files",
         extensions=("cfg",),
         pick_title="选择 CANoe 工程的 cfg 文件",
-        busy_message="正在打开 CANoe 工程并读取测试模块（无 GUI）…",
+        busy_message="正在打开 CANoe 工程并读取测试模块…",
     )
 )

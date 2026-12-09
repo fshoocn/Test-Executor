@@ -29,6 +29,17 @@ def _count_cases(cases: list[Case]) -> int:
     return total
 
 
+def _group_keys(cases: list[Case], prefix: str = "") -> list[str]:
+    """返回树中所有 CaseSet 的行键，用于默认展开完整层级。"""
+    keys: list[str] = []
+    for i, case in enumerate(cases):
+        if isinstance(case, CaseSet):
+            key = f"{prefix}{i}"
+            keys.append(key)
+            keys.extend(_group_keys(case.cases, f"{key}."))
+    return keys
+
+
 def _shift_script_keys(keys: list[str], deleted: int) -> list[str]:
     """删除脚本后迁移以脚本索引开头的状态键：去掉已删脚本的键，
     索引大于 ``deleted`` 的整体左移一位。支持 ``script-N``（手风琴展开）
@@ -235,7 +246,13 @@ def ScriptView():
     busy_msg, set_busy_msg = ft.use_state("")
     scripts, set_scripts = ft.use_state(script_store.get_scripts())
     expanded, set_expanded = ft.use_state([])
-    open_groups, set_open_groups = ft.use_state([])
+    open_groups, set_open_groups = ft.use_state(
+        [
+            key
+            for i, script in enumerate(scripts)
+            for key in _group_keys(script.cases, f"{i}/")
+        ]
+    )
     picker_ref = ft.use_ref(None)
 
     def toggle_group(key):
@@ -297,9 +314,20 @@ def ScriptView():
             return
         finally:
             set_busy_msg("")
-        script_store.add_script(parsed)
+        script_index = script_store.save_imported_script(parsed)
         set_scripts(script_store.get_scripts())
-        set_expanded(lambda prev: [*prev, f"script-{len(scripts)}"])
+        set_expanded(
+            lambda prev: prev
+            if f"script-{script_index}" in prev
+            else [*prev, f"script-{script_index}"]
+        )
+        group_prefix = f"{script_index}/"
+        set_open_groups(
+            lambda prev: [
+                *(key for key in prev if not key.startswith(group_prefix)),
+                *_group_keys(parsed.cases, group_prefix),
+            ]
+        )
 
     def type_option(script_type, label, icon):
         controls = []

@@ -60,6 +60,46 @@ def test_store_persists_across_reload(tmp_path, monkeypatch):
     assert script_store.get_scripts() == []
 
 
+def test_saving_import_updates_matching_path_and_preserves_metadata(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        script_store,
+        "_store",
+        JsonListStore(tmp_path / "scripts.json", Script.from_dict),
+    )
+    existing = Script(
+        name="Renamed by user",
+        description="Custom description",
+        path=Path("tests/smoke"),
+        cases=[CaseSet(title="old", cases=[SingleCase(name="flat_case")])],
+    )
+    imported = Script(
+        name="smoke",
+        description="Imported description",
+        path=existing.path,
+        cases=[
+            CaseSet(
+                title="new",
+                cases=[CaseSet(title="group", cases=[SingleCase(name="nested_case")])],
+            )
+        ],
+    )
+    script_store.add_script(existing)
+
+    index = script_store.save_imported_script(imported)
+
+    assert index == 0
+    assert script_store.get_scripts() == [
+        Script(
+            name=existing.name,
+            description=existing.description,
+            path=existing.path,
+            cases=imported.cases,
+        )
+    ]
+
+
 def test_delete_script_cascades_tasks_and_plans(tmp_path, monkeypatch):
     """删除脚本时，引用它的任务和包含这些任务的计划一并删除，无关的保留。"""
     from models import Task, TestPlan
