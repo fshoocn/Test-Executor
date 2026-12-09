@@ -1,6 +1,6 @@
 import flet as ft
 
-from views import OtherView, PlanView, ScriptView, TaskView, TestView
+from views import NotifyView, PlanView, ScriptView, TaskView, TestView
 
 # (route path, nav label, icon) — index 0 is the index route "/"
 NAV_ITEMS = [
@@ -8,7 +8,7 @@ NAV_ITEMS = [
     ("/plan", "计划", ft.Icons.CALENDAR_MONTH_OUTLINED),
     ("/task", "任务", ft.Icons.CHECKLIST),
     ("/script", "脚本", ft.Icons.CODE),
-    ("/other", "其他", ft.Icons.MORE_HORIZ),
+    ("/notify", "通知", ft.Icons.NOTIFICATIONS_OUTLINED),
 ]
 
 
@@ -67,7 +67,7 @@ def App():
                     ft.Route(path="plan", component=PlanView),
                     ft.Route(path="task", component=TaskView),
                     ft.Route(path="script", component=ScriptView),
-                    ft.Route(path="other", component=OtherView),
+                    ft.Route(path="notify", component=NotifyView),
                 ],
             ),
         ],

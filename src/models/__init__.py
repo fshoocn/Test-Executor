@@ -5,6 +5,7 @@ from .script import Script
 from .task import EnvParam, ParamKind, Task
 from .plan import FailureAction, TestPlan
 from .result import ExecResult, PlanRun, RunStatus, TaskResult
+from .notification import CHANNEL_FEISHU_WEBHOOK, DEFAULT_TEMPLATE, NotificationChannel
 
 __all__ = [
     "Case",
@@ -21,4 +22,7 @@ __all__ = [
     "PlanRun",
     "RunStatus",
     "TaskResult",
+    "NotificationChannel",
+    "CHANNEL_FEISHU_WEBHOOK",
+    "DEFAULT_TEMPLATE",
 ]

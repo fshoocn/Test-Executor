@@ -1,0 +1,53 @@
+"""通知渠道实体类：渠道配置（webhook 地址等）与消息模板。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+# 渠道类型：飞书 Webhook 机器人（后续可扩展钉钉/企微/邮件等）
+CHANNEL_FEISHU_WEBHOOK = "feishu_webhook"
+
+# 默认消息模板：演示 {{}} 插值、{% if %} 判断、{% for %} 循环
+DEFAULT_TEMPLATE = """\
+【冒烟测试】{{ status_text }}｜{{ plan_name }}
+测试时间：{{ started_at }}（耗时 {{ duration }} 秒）
+用例统计：通过 {{ passed }} / 失败 {{ failed }} / 共 {{ total }}
+{% if failed > 0 %}
+{% for t in tasks %}{% if t.failed > 0 %}
+❌ {{ t.name }}：失败 {{ t.failed }} 条，{{ t.message }}
+{% endif %}{% endfor %}
+{% else %}
+全部任务执行正常。
+{% endif %}"""
+
+
+@dataclass
+class NotificationChannel:
+    """通知渠道：名字、类型、webhook 地址、启用开关、消息模板。"""
+
+    __test__ = False  # 防止 pytest 把本实体当作测试类收集
+
+    name: str = ""
+    channel_type: str = CHANNEL_FEISHU_WEBHOOK
+    webhook_url: str = ""
+    enabled: bool = True
+    template: str = DEFAULT_TEMPLATE
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "channel_type": self.channel_type,
+            "webhook_url": self.webhook_url,
+            "enabled": self.enabled,
+            "template": self.template,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "NotificationChannel":
+        return cls(
+            name=data.get("name", ""),
+            channel_type=data.get("channel_type", CHANNEL_FEISHU_WEBHOOK),
+            webhook_url=data.get("webhook_url", ""),
+            enabled=bool(data.get("enabled", True)),
+            template=data.get("template", DEFAULT_TEMPLATE),
+        )

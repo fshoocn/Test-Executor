@@ -1,5 +1,5 @@
 [project]
-name = "测试执行器"
+name = "TestExecutor"
 version = "0.1.0"
 description = ""
 readme = "README.md"

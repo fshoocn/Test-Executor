@@ -1,0 +1,175 @@
+"""通知服务测试：模板上下文、渠道分发、飞书 Webhook 发送（mock 网络）。"""
+
+import json
+
+import pytest
+
+from models import NotificationChannel, PlanRun, RunStatus, TaskResult
+from services import notifiers, notify_service, notify_store
+from services.template_engine import TemplateError
+
+
+def _sample_run() -> PlanRun:
+    return PlanRun(
+        plan_name="冒烟计划",
+        started_at="2026-12-09 10:00:00",
+        finished_at="2026-12-09 10:05:00",
+        status=RunStatus.FAILED,
+        tasks=[
+            TaskResult(name="T1", status=RunStatus.PASSED, total=5, passed=5, failed=0, duration=10.0),
+            TaskResult(name="T2", status=RunStatus.FAILED, total=4, passed=2, failed=2, duration=20.0,
+                       message="失败明细: c1(FAIL), c2(FAIL)"),
+        ],
+    )
+
+
+def test_build_context_contains_result_time_and_fail_count():
+    ctx = notify_service.build_context(_sample_run())
+    assert ctx["plan_name"] == "冒烟计划"
+    assert ctx["status"] == "failed"
+    assert ctx["status_text"] == "失败"
+    assert ctx["started_at"] == "2026-12-09 10:00:00"
+    assert ctx["total"] == 9
+    assert ctx["passed"] == 7
+    assert ctx["failed"] == 2  # 具体失败用例数量
+    assert ctx["failed_tasks"] == 1
+    assert ctx["task_count"] == 2
+    assert ctx["tasks"][1]["name"] == "T2"
+    assert ctx["tasks"][1]["failed"] == 2
+
+
+def test_render_template_with_condition_and_loop():
+    tpl = (
+        "结果:{{ status_text }} 失败用例:{{ failed }}"
+        "{% for t in tasks %}{% if t.failed > 0 %} | {{ t.name }}->{{ t.failed }}{% endif %}{% endfor %}"
+    )
+    out = notify_service.render_template(tpl, notify_service.build_context(_sample_run()))
+    assert out == "结果:失败 失败用例:2 | T2->2"
+
+
+def test_notify_run_dispatches_to_enabled_channels(monkeypatch):
+    sent = []
+
+    class FakeNotifier:
+        def send(self, channel, text):
+            sent.append((channel.name, text))
+
+    channels = [
+        NotificationChannel(name="飞书1", enabled=True, template="结果 {{ status_text }}"),
+        NotificationChannel(name="停用的", enabled=False, template="不应发送"),
+    ]
+    monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
+    monkeypatch.setattr(notifiers, "create_notifier", lambda ch: FakeNotifier())
+
+    logs = []
+    count = notify_service.notify_run(_sample_run(), logs.append)
+
+    assert count == 1
+    assert sent and sent[0][0] == "飞书1"
+    assert sent[0][1] == "结果 失败"
+    assert any("发送成功" in line for line in logs)
+
+
+def test_notify_run_tolerates_channel_failure(monkeypatch):
+    class BoomNotifier:
+        def send(self, channel, text):
+            raise notifiers.NotifyError("webhook 已失效")
+
+    class OkNotifier:
+        def send(self, channel, text):
+            pass
+
+    channels = [
+        NotificationChannel(name="坏渠道", enabled=True, template="x"),
+        NotificationChannel(name="好渠道", enabled=True, template="y"),
+    ]
+    monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
+
+    def fake_create(channel):
+        return BoomNotifier() if channel.name == "坏渠道" else OkNotifier()
+
+    monkeypatch.setattr(notifiers, "create_notifier", fake_create)
+    logs = []
+    count = notify_service.notify_run(_sample_run(), logs.append)
+
+    assert count == 1  # 坏渠道失败不影响好渠道
+    assert any("坏渠道" in line and "失败" in line for line in logs)
+
+
+def test_notify_run_reports_template_error(monkeypatch):
+    channels = [NotificationChannel(name="模板坏", enabled=True, template="{% if %}")]
+    monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
+    logs = []
+    assert notify_service.notify_run(_sample_run(), logs.append) == 0
+    assert any("模板坏" in line for line in logs)
+
+
+def test_feishu_webhook_sends_text_message(monkeypatch):
+    """飞书渠道应按 text 消息格式 POST 渲染后的模板文本。"""
+    captured = {}
+
+    class FakeResponse:
+        def read(self):
+            return json.dumps({"code": 0, "msg": "success"}).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(request, timeout=None):
+        captured["url"] = request.full_url
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    channel = NotificationChannel(
+        name="飞书", webhook_url="https://open.feishu.cn/open-apis/bot/v2/hook/abc",
+        template="通过 {{ passed }}",
+    )
+    notifier = notifiers.create_notifier(channel)
+    ctx = {"passed": 7}
+    from services.template_engine import render
+    notifier.send(channel, render(channel.template, ctx))
+
+    assert captured["url"].endswith("/hook/abc")
+    assert captured["body"]["msg_type"] == "text"
+    assert captured["body"]["content"]["text"] == "通过 7"
+
+
+def test_feishu_webhook_error_response_raises(monkeypatch):
+    class FakeResponse:
+        def read(self):
+            return json.dumps({"code": 19024, "msg": "Key Words Not Found"}).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: FakeResponse())
+    channel = NotificationChannel(webhook_url="https://open.feishu.cn/hook/x")
+    with pytest.raises(notifiers.NotifyError):
+        notifiers.create_notifier(channel).send(channel, "hi")
+
+
+def test_feishu_webhook_invalid_url_raises():
+    channel = NotificationChannel(webhook_url="")
+    with pytest.raises(notifiers.NotifyError):
+        notifiers.create_notifier(channel).send(channel, "hi")
+
+
+def test_unknown_channel_type_raises():
+    channel = NotificationChannel(channel_type="dingtalk")
+    with pytest.raises(notifiers.NotifyError):
+        notifiers.create_notifier(channel)
+
+
+def test_channel_round_trip():
+    channel = NotificationChannel(name="A", webhook_url="https://x", enabled=False, template="{{ status }}")
+    clone = NotificationChannel.from_dict(channel.to_dict())
+    assert clone == channel
