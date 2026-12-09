@@ -28,6 +28,8 @@ class TestPlan:
     name: str = ""
     description: str = ""
     task_names: list[str] = field(default_factory=list)  # 包含的测试任务（按名字引用）
+    notify_channels: list[str] = field(default_factory=list)
+    """执行完成后要通知的通知渠道（按名字引用，可多选；不勾选则不发送通知）。"""
     params: list[EnvParam] = field(default_factory=list)
     task_failure: dict[str, FailureAction] = field(default_factory=dict)
     """按任务名记录失败处理方案（未设置的任务默认失败即停）。"""
@@ -41,6 +43,7 @@ class TestPlan:
             "name": self.name,
             "description": self.description,
             "task_names": list(self.task_names),
+            "notify_channels": list(self.notify_channels),
             "params": [p.to_dict() for p in self.params],
             "task_failure": {
                 name: action.value for name, action in self.task_failure.items()
@@ -67,6 +70,7 @@ class TestPlan:
             name=data.get("name", ""),
             description=data.get("description", ""),
             task_names=task_names,
+            notify_channels=list(data.get("notify_channels", [])),
             params=[EnvParam.from_dict(p) for p in data.get("params", [])],
             task_failure=task_failure,
         )

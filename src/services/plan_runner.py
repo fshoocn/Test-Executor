@@ -98,9 +98,9 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task]) -> None:
         run.status = RunStatus.PASSED
     run.finished_at = datetime.now().isoformat(timespec="seconds")
     log(f"计划「{plan.name}」执行完毕：{'通过' if run.status == RunStatus.PASSED else run.status.value}")
-    # 执行结束后按通知渠道推送结果（失败只记日志，不影响执行流程）
+    # 执行结束后按计划勾选的通知渠道推送结果（失败只记日志，不影响执行流程）
     try:
-        notify_service.notify_run(run, log)
+        notify_service.notify_run(run, plan.notify_channels, log)
     except Exception as ex:
         log(f"!! 通知发送异常: {type(ex).__name__}: {ex}")
     run_store.finish(run)

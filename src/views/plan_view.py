@@ -4,25 +4,43 @@
 from dataclasses import replace
 
 import flet as ft
-import flet_shadcn_ui as shad
 
 from models import FailureAction, ParamKind, TestPlan
-from services import plan_runner, plan_service, plan_store, run_store, task_store
-from views.ui_kit import KIND_OPTIONS, btn, show_message
+from services import (
+    notify_store,
+    plan_runner,
+    plan_service,
+    plan_store,
+    run_store,
+    task_store,
+)
+from views.data_table import DataTable, TableColumn, TableRow
+from views.ui_kit import (
+    KIND_OPTIONS,
+    btn,
+    confirm_dialog,
+    empty_hint,
+    page_title,
+    required_error,
+    section_title,
+    show_message,
+)
 
 FAILURE_OPTIONS = [
     ft.dropdown.Option(key=FailureAction.STOP.value, text="停止后续测试"),
     ft.dropdown.Option(key=FailureAction.CONTINUE.value, text="继续后续测试"),
 ]
 
-# 计划列表列宽（逻辑像素），可按需调整
-_COL_NAME_WIDTH = 200
-_COL_TASK_WIDTH = 280
-_COL_PARAM_WIDTH = 240
-_COL_ACTION_WIDTH = 220
+# 计划列表列宽（逻辑像素）：为各列最小宽；文本列 fill 自适应拉宽、无上限，
+# 窗口窄于最小宽之和时表格自动横向滚动
+_COL_NAME_WIDTH = 150
+_COL_TASK_WIDTH = 200
+_COL_NOTIFY_WIDTH = 150
+_COL_PARAM_WIDTH = 160
+_COL_ACTION_WIDTH = 230
 
 
-def _plan_form(title, draft, tasks, derived_names, cb):
+def _plan_form(title, draft, tasks, derived_names, channels, show_errors, cb):
     """新建/编辑测试计划的表单。"""
     param_rows = []
     for i, p in enumerate(draft.params):
@@ -89,15 +107,28 @@ def _plan_form(title, draft, tasks, derived_names, cb):
             )
         )
 
+    # 通知渠道（可多选；不勾选则执行完成后不发送通知）
+    notify_rows = []
+    for c in channels:
+        notify_rows.append(
+            ft.Checkbox(
+                label=f"{c.name}（{'已启用' if c.enabled else '已停用'}）",
+                value=c.name in draft.notify_channels,
+                data=c.name,
+                on_change=cb["notify_toggle"],
+            )
+        )
+
     return ft.Column(
         [
             ft.Text(title, size=20, weight=ft.FontWeight.BOLD),
             ft.Row(
                 [
                     ft.TextField(
-                        label="计划名",
+                        label="计划名（必填）",
                         value=draft.name,
                         expand=True,
+                        error=required_error(draft.name, show_errors),
                         on_change=lambda e: cb["field"]("name", e),
                     ),
                     ft.TextField(
@@ -109,7 +140,7 @@ def _plan_form(title, draft, tasks, derived_names, cb):
                 ],
                 spacing=12,
             ),
-            ft.Text("测试任务（可多选）", size=16, weight=ft.FontWeight.BOLD),
+            section_title("测试任务（可多选）"),
             ft.Container(
                 content=ft.Column(
                     task_rows
@@ -122,15 +153,24 @@ def _plan_form(title, draft, tasks, derived_names, cb):
                 border_radius=8,
                 padding=10,
             ),
-            ft.Text(
-                "环境变量（同名合并，计划内所有任务共享、只填一次）",
-                size=16,
-                weight=ft.FontWeight.BOLD,
+            section_title("通知渠道（可多选）"),
+            ft.Container(
+                content=ft.Column(
+                    notify_rows
+                    or [ft.Text("暂无通知渠道，请先在通知页创建", color=ft.Colors.GREY)],
+                    spacing=4,
+                    scroll=ft.ScrollMode.AUTO,
+                ),
+                height=120,
+                border=ft.Border.all(1, ft.Colors.GREY_300),
+                border_radius=8,
+                padding=10,
             ),
+            section_title("环境变量（同名合并，计划内所有任务共享、只填一次）"),
             *param_rows,
             ft.Row(
                 [
-                    btn("保存", cb["save"], primary=True, disabled=not draft.name.strip()),
+                    btn("保存", cb["save"], primary=True),
                     btn("取消", cb["cancel"]),
                 ],
                 spacing=10,
@@ -146,8 +186,10 @@ def PlanView():
     plans, set_plans = ft.use_state(plan_store.get_plans())
     draft, set_draft = ft.use_state(None)
     draft_index, set_draft_index = ft.use_state(None)
+    show_errors, set_show_errors = ft.use_state(False)
 
     tasks = task_store.get_tasks()
+    channels = notify_store.get_channels()
 
     derived_names: set[str] = set()
     if draft is not None:
@@ -156,16 +198,19 @@ def PlanView():
 
     def start_create(e):
         set_draft_index(None)
+        set_show_errors(False)
         set_draft(TestPlan())
 
     def start_edit(index):
         plan = plans[index]
         set_draft_index(index)
+        set_show_errors(False)
         merged = plan_service.plan_params(plan, plan_service.plan_tasks(plan, tasks))
         set_draft(
             replace(
                 plan,
                 task_names=list(plan.task_names),
+                notify_channels=list(plan.notify_channels),
                 params=[replace(p) for p in merged],
             )
         )
@@ -175,6 +220,9 @@ def PlanView():
         set_draft_index(None)
 
     def on_save(e):
+        if not draft.name.strip():
+            set_show_errors(True)  # 必填项未填写：显示错误提示
+            return
         plan = replace(draft, name=draft.name.strip())
         if draft_index is None:
             plan_store.add_plan(plan)
@@ -183,6 +231,7 @@ def PlanView():
         set_plans(plan_store.get_plans())
         set_draft(None)
         set_draft_index(None)
+        set_show_errors(False)
 
     def start_run(index):
         if run_store.is_running():
@@ -196,36 +245,14 @@ def PlanView():
         ft.context.page.navigate("/")  # 跳到测试页查看执行情况
 
     def on_delete_request(index):
-        def close_dialog(e):
-            ft.context.page.pop_dialog()
-
-        def confirm(e):
-            ft.context.page.pop_dialog()
+        def confirm():
             plan_store.delete_plan(index)
             set_plans(plan_store.get_plans())
 
-        ft.context.page.show_dialog(
-            ft.AlertDialog(
-                modal=True,
-                title=ft.Text("删除测试计划"),
-                content=ft.Text(f"确定删除计划“{plans[index].name}”吗？此操作不可恢复。"),
-                actions=[
-                    ft.Container(
-                        content=ft.Text("取消"),
-                        padding=10,
-                        border_radius=8,
-                        ink=True,
-                        on_click=close_dialog,
-                    ),
-                    ft.Container(
-                        content=ft.Text("删除", color=ft.Colors.RED),
-                        padding=10,
-                        border_radius=8,
-                        ink=True,
-                        on_click=confirm,
-                    ),
-                ],
-            )
+        confirm_dialog(
+            f"确定删除计划“{plans[index].name}”吗？此操作不可恢复。",
+            confirm,
+            title="删除测试计划",
         )
 
     def on_field(field, e):
@@ -264,9 +291,18 @@ def PlanView():
         policies[e.control.data] = FailureAction(e.control.value)
         set_draft(replace(draft, task_failure=policies))
 
+    def on_notify_toggle(e):
+        names = set(draft.notify_channels)
+        if e.control.value:
+            names.add(e.control.data)
+        else:
+            names.discard(e.control.data)
+        set_draft(replace(draft, notify_channels=sorted(names)))
+
     cb = {
         "field": on_field,
         "task_toggle": on_task_toggle,
+        "notify_toggle": on_notify_toggle,
         "param_change": on_param_change,
         "param_kind": on_param_kind,
         "task_failure": on_task_failure,
@@ -277,7 +313,7 @@ def PlanView():
     content: list[ft.Control] = [
         ft.Row(
             [
-                ft.Text("计划", size=28, weight=ft.FontWeight.BOLD, expand=True),
+                page_title("计划", expand=True),
                 btn("新建计划", start_create, primary=True),
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -291,52 +327,55 @@ def PlanView():
                 draft,
                 tasks,
                 derived_names,
+                channels,
+                show_errors,
                 cb,
             )
         )
     elif not plans:
-        content.append(ft.Text("暂无测试计划，点击右上角“新建计划”。", color=ft.Colors.GREY))
+        content.append(empty_hint("暂无测试计划，点击右上角“新建计划”。"))
     else:
         content.append(
-            shad.Table(
+            DataTable(
                 columns=[
-                    shad.TableColumn("计划名", width=_COL_NAME_WIDTH),
-                    shad.TableColumn("描述", fill=True),
-                    shad.TableColumn("测试任务", width=_COL_TASK_WIDTH),
-                    shad.TableColumn("环境变量", width=_COL_PARAM_WIDTH),
-                    shad.TableColumn("操作", width=_COL_ACTION_WIDTH),
+                    # 文本列 fill 自适应拉宽（width 为最小宽、无上限）；
+                    # 窗口窄于各列最小宽之和时表格自动横向滚动
+                    TableColumn("计划名", "name", width=_COL_NAME_WIDTH, fill=True, sortable=True),
+                    TableColumn("描述", "desc", width=150, fill=True),
+                    TableColumn("测试任务", "tasks", width=_COL_TASK_WIDTH, fill=True),
+                    TableColumn("通知渠道", "notify", width=_COL_NOTIFY_WIDTH, fill=True),
+                    TableColumn("环境变量", "params", width=_COL_PARAM_WIDTH, fill=True),
+                    TableColumn(
+                        "操作", "actions", width=_COL_ACTION_WIDTH,
+                        formatter=lambda r: ft.Row(
+                            [
+                                btn(
+                                    "执行",
+                                    lambda e, i=r.data: start_run(i),
+                                    color=ft.Colors.GREEN,
+                                ),
+                                btn("编辑", lambda e, i=r.data: start_edit(i)),
+                                btn(
+                                    "删除",
+                                    lambda e, i=r.data: on_delete_request(i),
+                                    color=ft.Colors.RED,
+                                ),
+                            ],
+                            spacing=8,
+                        ),
+                    ),
                 ],
                 rows=[
-                    shad.TableRow(
-                        cells=[
-                            shad.TableCell(plan.name),
-                            shad.TableCell(plan.description),
-                            shad.TableCell(", ".join(plan.task_names) or "-"),
-                            shad.TableCell(
-                                ", ".join(p.name for p in plan.params if p.name) or "-"
-                            ),
-                            shad.TableCell(
-                                ft.Row(
-                                    [
-                                        btn(
-                                            "执行",
-                                            lambda e, i=i: start_run(i),
-                                            color=ft.Colors.GREEN,
-                                        ),
-                                        btn(
-                                            "编辑",
-                                            lambda e, i=i: start_edit(i),
-                                        ),
-                                        btn(
-                                            "删除",
-                                            lambda e, i=i: on_delete_request(i),
-                                            color=ft.Colors.RED,
-                                        ),
-                                    ],
-                                    spacing=8,
-                                )
-                            ),
-                        ]
+                    TableRow(
+                        key=f"plan-{i}",
+                        values={
+                            "name": plan.name,
+                            "desc": plan.description,
+                            "tasks": ", ".join(plan.task_names) or "-",
+                            "notify": ", ".join(plan.notify_channels) or "-",
+                            "params": ", ".join(p.name for p in plan.params if p.name) or "-",
+                        },
+                        data=i,
                     )
                     for i, plan in enumerate(plans)
                 ],

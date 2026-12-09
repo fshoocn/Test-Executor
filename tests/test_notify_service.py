@@ -47,7 +47,7 @@ def test_render_template_with_condition_and_loop():
     assert out == "结果:失败 失败用例:2 | T2->2"
 
 
-def test_notify_run_dispatches_to_enabled_channels(monkeypatch):
+def test_notify_run_dispatches_to_selected_channels(monkeypatch):
     sent = []
 
     class FakeNotifier:
@@ -56,18 +56,40 @@ def test_notify_run_dispatches_to_enabled_channels(monkeypatch):
 
     channels = [
         NotificationChannel(name="飞书1", enabled=True, template="结果 {{ status_text }}"),
+        NotificationChannel(name="未勾选的", enabled=True, template="不应发送"),
         NotificationChannel(name="停用的", enabled=False, template="不应发送"),
     ]
     monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
     monkeypatch.setattr(notifiers, "create_notifier", lambda ch: FakeNotifier())
 
     logs = []
-    count = notify_service.notify_run(_sample_run(), logs.append)
+    # 计划勾选「飞书1」「停用的」：只发「飞书1」
+    count = notify_service.notify_run(
+        _sample_run(), ["飞书1", "停用的"], logs.append
+    )
 
     assert count == 1
     assert sent and sent[0][0] == "飞书1"
     assert sent[0][1] == "结果 失败"
     assert any("发送成功" in line for line in logs)
+
+
+def test_notify_run_skips_when_no_channel_selected(monkeypatch):
+    def explode(ch):
+        raise AssertionError("不应创建 notifier")
+
+    monkeypatch.setattr(notifiers, "create_notifier", explode)
+    logs = []
+    assert notify_service.notify_run(_sample_run(), [], logs.append) == 0
+    assert notify_service.notify_run(_sample_run(), None, logs.append) == 0
+    assert any("未勾选" in line for line in logs)
+
+
+def test_notify_run_reports_missing_channel(monkeypatch):
+    monkeypatch.setattr(notify_store, "get_channels", lambda: [])
+    logs = []
+    assert notify_service.notify_run(_sample_run(), ["不存在的渠道"], logs.append) == 0
+    assert any("不存在" in line for line in logs)
 
 
 def test_notify_run_tolerates_channel_failure(monkeypatch):
@@ -90,7 +112,9 @@ def test_notify_run_tolerates_channel_failure(monkeypatch):
 
     monkeypatch.setattr(notifiers, "create_notifier", fake_create)
     logs = []
-    count = notify_service.notify_run(_sample_run(), logs.append)
+    count = notify_service.notify_run(
+        _sample_run(), ["坏渠道", "好渠道"], logs.append
+    )
 
     assert count == 1  # 坏渠道失败不影响好渠道
     assert any("坏渠道" in line and "失败" in line for line in logs)
@@ -100,7 +124,7 @@ def test_notify_run_reports_template_error(monkeypatch):
     channels = [NotificationChannel(name="模板坏", enabled=True, template="{% if %}")]
     monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
     logs = []
-    assert notify_service.notify_run(_sample_run(), logs.append) == 0
+    assert notify_service.notify_run(_sample_run(), ["模板坏"], logs.append) == 0
     assert any("模板坏" in line for line in logs)
 
 

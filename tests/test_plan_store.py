@@ -12,6 +12,7 @@ def _sample_plan() -> TestPlan:
         name="冒烟计划",
         description="一轮冒烟测试",
         task_names=["登录测试", "支付测试"],
+        notify_channels=["飞书告警群"],
         params=[
             EnvParam(name="BASE_URL", kind=ParamKind.VARIABLE, value="http://127.0.0.1"),
             EnvParam(name="THREADS", kind=ParamKind.CONSTANT, value="4"),
@@ -46,6 +47,10 @@ def test_per_task_failure_action():
 def test_plan_round_trip():
     plan = _sample_plan()
     assert TestPlan.from_dict(plan.to_dict()) == plan
+    assert plan.notify_channels == ["飞书告警群"]
+    # 旧存档没有 notify_channels 字段：默认不勾选渠道（不发送通知）
+    legacy = TestPlan.from_dict({"name": "P", "task_names": ["T"]})
+    assert legacy.notify_channels == []
 
 
 def test_plan_store_persists_across_reload(tmp_path, monkeypatch):

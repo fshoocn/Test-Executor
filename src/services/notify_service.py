@@ -1,4 +1,4 @@
-"""通知服务：执行结果 → 模板上下文 → 渲染 → 分发到各启用渠道。
+"""通知服务：执行结果 → 模板上下文 → 渲染 → 分发到计划勾选的渠道。
 
 模板上下文（可在渠道模板中用 ``{{ }}`` / ``{% if %}`` / ``{% for %}`` 访问）::
 
@@ -18,6 +18,7 @@
                       total/duration/message，可 {% for t in tasks %} 遍历
 
 发送失败不会中断测试执行，错误通过 ``log`` 回调输出到运行日志。
+计划未勾选任何通知渠道时（默认），执行完成后不发送通知。
 """
 
 from __future__ import annotations
@@ -109,18 +110,37 @@ def sample_context() -> dict:
     return context
 
 
-def notify_run(run: PlanRun, log: Callable[[str], None] | None = None) -> int:
-    """计划运行结束后发送通知，返回成功发送的渠道数。
+def notify_run(
+    run: PlanRun,
+    channel_names: list[str] | None = None,
+    log: Callable[[str], None] | None = None,
+) -> int:
+    """计划运行结束后按计划勾选的渠道发送通知，返回成功发送的渠道数。
 
+    :param channel_names: 计划勾选的通知渠道名（可多选）；为空则不发送。
     逐渠道容错：单个渠道失败只记日志，不影响其它渠道与测试流程。
     """
     def _log(line: str) -> None:
         if log:
             log(f"[NOTIFY] {line}")
 
-    channels = [c for c in notify_store.get_channels() if c.enabled]
+    wanted = [n for n in (channel_names or []) if n]
+    if not wanted:
+        _log("计划未勾选通知渠道，跳过通知")
+        return 0
+
+    by_name = {c.name: c for c in notify_store.get_channels()}
+    channels = []
+    for name in wanted:
+        channel = by_name.get(name)
+        if channel is None:
+            _log(f"计划勾选的通知渠道「{name}」不存在，跳过")
+            continue
+        if not channel.enabled:
+            _log(f"通知渠道「{name}」已停用，跳过")
+            continue
+        channels.append(channel)
     if not channels:
-        _log("没有启用的通知渠道，跳过通知")
         return 0
 
     context = build_context(run)
