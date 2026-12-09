@@ -1,5 +1,6 @@
 from models import CaseSet, SingleCase
-from views.script_view import _group_keys, _table_rows
+from views.data_table import flatten_rows, group_keys
+from views.script_view import _case_rows, _group_keys
 
 
 def test_group_keys_expand_all_case_sets_for_tree_rows():
@@ -16,7 +17,12 @@ def test_group_keys_expand_all_case_sets_for_tree_rows():
     ]
 
     keys = _group_keys(cases, "0/")
-    rows = _table_rows(cases, keys, prefix="0/")
+    rows = _case_rows(cases, prefix="0/")
 
     assert keys == ["0/0", "0/0.0"]
-    assert [row.data for row in rows] == ["0/0", "0/0.0", None]
+    assert [r.key for r in rows] == ["0/0"]
+    assert [r.key for r in rows[0].children] == ["0/0.0"]
+    assert [r.key for r in rows[0].children[0].children] == ["0/0.0.0"]
+    # 全部展开时摊平可见
+    flat = flatten_rows(rows, keys)
+    assert [f.row.key for f in flat] == ["0/0", "0/0.0", "0/0.0.0"]

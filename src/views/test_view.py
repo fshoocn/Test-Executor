@@ -2,10 +2,11 @@
 情况和执行过程日志（实时刷新）。"""
 
 import flet as ft
-import flet_shadcn_ui as shad
 
 from models import RunStatus
 from services import run_store
+from views.data_table import DataTable, TableColumn, TableRow
+from views.ui_kit import empty_hint, page_title
 
 _STATUS_LABELS = {
     RunStatus.PENDING: "待执行",
@@ -35,6 +36,24 @@ def _status_text(status: RunStatus) -> ft.Text:
     )
 
 
+def _paths_cell(row) -> ft.Control:
+    """报告/日志单元格：两行小字路径，超宽可横向滚动查看。"""
+    t = row.data
+    return ft.Column(
+        [
+            ft.Row(
+                [ft.Text(t.report_path or "—", size=11, no_wrap=True, selectable=True)],
+                scroll=ft.ScrollMode.AUTO,
+            ),
+            ft.Row(
+                [ft.Text(t.log_dir or "—", size=11, no_wrap=True, selectable=True)],
+                scroll=ft.ScrollMode.AUTO,
+            ),
+        ],
+        spacing=0,
+    )
+
+
 @ft.component
 def TestView():
     tick, set_tick = ft.use_state(0)
@@ -46,12 +65,12 @@ def TestView():
     run = run_store.get_current()
 
     content: list[ft.Control] = [
-        ft.Text("测试", size=28, weight=ft.FontWeight.BOLD),
+        page_title("测试"),
     ]
 
     if run is None:
         content.append(
-            ft.Text("暂无执行记录，可在“计划”页点击“执行”发起测试。", color=ft.Colors.GREY)
+            empty_hint("暂无执行记录，可在“计划”页点击“执行”发起测试。")
         )
     else:
         done, total = run.progress
@@ -88,56 +107,29 @@ def TestView():
                 )
             )
         content.append(
-            shad.Table(
+            DataTable(
                 columns=[
-                    shad.TableColumn("任务", width=220),
-                    shad.TableColumn("状态", width=110),
-                    shad.TableColumn("用例（通过/失败/总）", width=180),
-                    shad.TableColumn("耗时(秒)", width=100),
-                    shad.TableColumn("报告/日志", width=230),
-                    shad.TableColumn("说明", fill=True),
+                    TableColumn("任务", "name", width=160, fill=True),
+                    TableColumn("状态", "status", width=90, formatter=lambda r: _status_text(r.data.status)),
+                    TableColumn("用例（通过/失败/总）", "cases", width=160, align="center"),
+                    TableColumn("耗时(秒)", "duration", width=90, align="end"),
+                    TableColumn("报告/日志", "paths", width=220, formatter=_paths_cell),
+                    TableColumn("说明", "message", width=200, fill=True),
                 ],
                 rows=[
-                    shad.TableRow(
-                        cells=[
-                            shad.TableCell(t.name),
-                            shad.TableCell(_status_text(t.status)),
-                            shad.TableCell(f"{t.passed} / {t.failed} / {t.total}"),
-                            shad.TableCell(f"{t.duration:g}"),
-                            shad.TableCell(
-                                ft.Column(
-                                    [
-                                        ft.Row(
-                                            [
-                                                ft.Text(
-                                                    t.report_path or "—",
-                                                    size=11,
-                                                    no_wrap=True,
-                                                    selectable=True,
-                                                )
-                                            ],
-                                            scroll=ft.ScrollMode.AUTO,
-                                        ),
-                                        ft.Row(
-                                            [
-                                                ft.Text(
-                                                    t.log_dir or "—",
-                                                    size=11,
-                                                    no_wrap=True,
-                                                    selectable=True,
-                                                )
-                                            ],
-                                            scroll=ft.ScrollMode.AUTO,
-                                        ),
-                                    ],
-                                    spacing=0,
-                                )
-                            ),
-                            shad.TableCell(t.message),
-                        ]
+                    TableRow(
+                        key=f"task-{i}",
+                        values={
+                            "name": t.name,
+                            "cases": f"{t.passed} / {t.failed} / {t.total}",
+                            "duration": f"{t.duration:g}",
+                            "message": t.message,
+                        },
+                        data=t,
                     )
-                    for t in run.tasks
+                    for i, t in enumerate(run.tasks)
                 ],
+                height=280,
             )
         )
         content.append(ft.Text("执行日志", size=16, weight=ft.FontWeight.BOLD))

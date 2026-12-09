@@ -5,25 +5,31 @@ import fnmatch
 from dataclasses import dataclass, replace
 
 import flet as ft
-import flet_shadcn_ui as shad
 
 from models import CaseSet, EnvParam, ParamKind, Task
 from services import script_store, task_store
-from views.ui_kit import KIND_OPTIONS, btn
-
+from views.data_table import DataTable, TableColumn, TableRow
+from views.ui_kit import (
+    KIND_OPTIONS,
+    btn,
+    confirm_dialog,
+    empty_hint,
+    page_title,
+    required_error,
+    section_title,
+)
 
 _KIND_LABELS = {ParamKind.CONSTANT: "常量", ParamKind.VARIABLE: "变量"}
 
-# 用例表格列宽（逻辑像素），可按需调整
-_CASE_COL_CHECK_WIDTH = 70
-_CASE_COL_NAME_WIDTH = 380
+# 用例表格列宽（逻辑像素）：为各列最小宽；文本列 fill 自适应拉宽、无上限
+_CASE_COL_NAME_WIDTH = 220
 _CASE_COL_TAG_WIDTH = 180
 
-# 任务列表列宽（逻辑像素），可按需调整
-_COL_NAME_WIDTH = 200
-_COL_SCRIPT_WIDTH = 180
-_COL_COUNT_WIDTH = 80
-_COL_PARAM_WIDTH = 220
+# 任务列表列宽（逻辑像素）：同上，窄窗口下表格自动横向滚动
+_COL_NAME_WIDTH = 150
+_COL_SCRIPT_WIDTH = 160
+_COL_COUNT_WIDTH = 90
+_COL_PARAM_WIDTH = 180
 _COL_ACTION_WIDTH = 150
 
 
@@ -188,7 +194,8 @@ def _find_script_index(scripts, task: Task) -> int | None:
 
 
 def _task_form(
-    title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets, cb
+    title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets,
+    show_errors, cb,
 ):
     """新增/编辑任务的表单。"""
     script_index = _find_script_index(scripts, draft)
@@ -235,32 +242,28 @@ def _task_form(
             )
         )
 
-    # 用例选择/展示：shad 表格（自带滚动条，过窄时可拖动查看完整数据）
+    # 用例选择/展示：DataTable（复选框多选、文本列自适应、溢出横向滚动）
     if visible_items:
-        case_box = shad.Table(
+        case_box = DataTable(
             columns=[
-                shad.TableColumn("选择", width=_CASE_COL_CHECK_WIDTH),
-                shad.TableColumn("用例名", width=_CASE_COL_NAME_WIDTH),
-                shad.TableColumn("标签", width=_CASE_COL_TAG_WIDTH),
-                shad.TableColumn("描述", fill=True),
+                TableColumn("用例名", "key", width=_CASE_COL_NAME_WIDTH, fill=True),
+                TableColumn("标签", "tags", width=_CASE_COL_TAG_WIDTH),
+                TableColumn("描述", "desc", width=200, fill=True),
             ],
             rows=[
-                shad.TableRow(
-                    cells=[
-                        shad.TableCell(
-                            ft.Checkbox(
-                                value=it.key in draft.case_keys,
-                                data=it.key,
-                                on_change=cb["case_toggle"],
-                            )
-                        ),
-                        shad.TableCell(it.key),
-                        shad.TableCell(", ".join(it.tags)),
-                        shad.TableCell(it.description),
-                    ]
+                TableRow(
+                    key=it.key,
+                    values={
+                        "key": it.key,
+                        "tags": ", ".join(it.tags),
+                        "desc": it.description,
+                    },
                 )
                 for it in visible_items
             ],
+            selectable=True,
+            selected_keys=draft.case_keys,
+            on_select_change=cb["case_select"],
             height=320,
         )
     else:
@@ -287,9 +290,10 @@ def _task_form(
             ft.Row(
                 [
                     ft.TextField(
-                        label="任务名",
+                        label="任务名（必填）",
                         value=draft.name,
                         expand=True,
+                        error=required_error(draft.name, show_errors),
                         on_change=lambda e: cb["field"]("name", e),
                     ),
                     ft.TextField(
@@ -302,17 +306,18 @@ def _task_form(
                 spacing=12,
             ),
             ft.Dropdown(
-                label="脚本（选择 1 个已有脚本）",
+                label="脚本（必填，选择 1 个已有脚本）",
                 value=str(script_index) if script_index is not None else None,
                 options=[
                     ft.dropdown.Option(key=str(i), text=f"{s.name}（{s.path}）")
                     for i, s in enumerate(scripts)
                 ],
                 hint_text="暂无脚本，请先在脚本页导入",
+                error_text="请选择脚本" if show_errors and script_index is None else None,
                 expand=True,
                 on_select=cb["script"],
             ),
-            ft.Text("筛选用例", size=16, weight=ft.FontWeight.BOLD),
+            section_title("筛选用例"),
             ft.Row(
                 [
                     ft.TextField(
@@ -359,16 +364,17 @@ def _task_form(
             ),
             ft.Text(
                 f"已选 {len(draft.case_keys)} / {len(all_case_keys)} 条用例",
-                size=12,
+                size=13,
+                weight=ft.FontWeight.W_500,
                 color=ft.Colors.GREY,
             ),
             case_box,
-            ft.Text("环境变量参数", size=16, weight=ft.FontWeight.BOLD),
+            section_title("环境变量参数"),
             *param_rows,
             btn("添加参数", cb["param_add"]),
             ft.Row(
                 [
-                    btn("保存", cb["save"], primary=True, disabled=not draft.name.strip()),
+                    btn("保存", cb["save"], primary=True),
                     btn("取消", cb["cancel"]),
                 ],
                 spacing=10,
@@ -389,6 +395,7 @@ def TaskView():
     tag_filter, set_tag_filter = ft.use_state("")
     draft, set_draft = ft.use_state(None)
     draft_index, set_draft_index = ft.use_state(None)
+    show_errors, set_show_errors = ft.use_state(False)
 
     scripts = script_store.get_scripts()
 
@@ -413,6 +420,7 @@ def TaskView():
         set_desc_query("")
         set_tag_filter("")
         set_draft_index(None)
+        set_show_errors(False)
         set_draft(Task())
 
     def start_edit(index):
@@ -422,6 +430,7 @@ def TaskView():
         set_desc_query("")
         set_tag_filter("")
         set_draft_index(index)
+        set_show_errors(False)
         set_draft(
             replace(
                 task,
@@ -435,6 +444,10 @@ def TaskView():
         set_draft_index(None)
 
     def on_save(e):
+        # 必填校验：任务名与脚本
+        if not draft.name.strip() or not draft.script_path.strip():
+            set_show_errors(True)  # 必填项未填写：显示错误提示
+            return
         task = replace(draft, name=draft.name.strip())
         if draft_index is None:
             task_store.add_task(task)
@@ -443,38 +456,17 @@ def TaskView():
         set_tasks(task_store.get_tasks())
         set_draft(None)
         set_draft_index(None)
+        set_show_errors(False)
 
     def on_delete_request(index):
-        def close_dialog(e):
-            ft.context.page.pop_dialog()
-
-        def confirm(e):
-            ft.context.page.pop_dialog()
+        def confirm():
             task_store.delete_task(index)
             set_tasks(task_store.get_tasks())
 
-        ft.context.page.show_dialog(
-            ft.AlertDialog(
-                modal=True,
-                title=ft.Text("删除任务"),
-                content=ft.Text(f"确定删除任务“{tasks[index].name}”吗？此操作不可恢复。"),
-                actions=[
-                    ft.Container(
-                        content=ft.Text("取消"),
-                        padding=10,
-                        border_radius=8,
-                        ink=True,
-                        on_click=close_dialog,
-                    ),
-                    ft.Container(
-                        content=ft.Text("删除", color=ft.Colors.RED),
-                        padding=10,
-                        border_radius=8,
-                        ink=True,
-                        on_click=confirm,
-                    ),
-                ],
-            )
+        confirm_dialog(
+            f"确定删除任务“{tasks[index].name}”吗？此操作不可恢复。",
+            confirm,
+            title="删除任务",
         )
 
     # ---- 表单编辑回调 ----
@@ -500,13 +492,9 @@ def TaskView():
             )
         )
 
-    def on_case_toggle(e):
-        keys = set(draft.case_keys)
-        if e.control.value:
-            keys.add(e.control.data)
-        else:
-            keys.discard(e.control.data)
-        set_draft(replace(draft, case_keys=sorted(keys)))
+    def on_case_select(keys):
+        # DataTable 多选回调：整组替换已选用例（保持排序稳定）
+        set_draft(replace(draft, case_keys=sorted(set(keys))))
 
     def on_batch(checked):
         keys = set(draft.case_keys)
@@ -549,7 +537,7 @@ def TaskView():
     cb = {
         "field": on_field,
         "script": on_script_select,
-        "case_toggle": on_case_toggle,
+        "case_select": on_case_select,
         "batch": on_batch,
         "case_search": on_case_search,
         "set_filter": on_set_filter,
@@ -575,7 +563,7 @@ def TaskView():
     content: list[ft.Control] = [
         ft.Row(
             [
-                ft.Text("任务", size=28, weight=ft.FontWeight.BOLD, expand=True),
+                page_title("任务", expand=True),
                 btn("新增任务", start_create, primary=True),
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -598,54 +586,53 @@ def TaskView():
                 },
                 all_tags,
                 all_sets,
+                show_errors,
                 cb,
             )
         )
     elif not tasks:
-        content.append(ft.Text("暂无任务，点击右上角“新增任务”。", color=ft.Colors.GREY))
+        content.append(empty_hint("暂无任务，点击右上角“新增任务”。"))
     elif not visible_tasks:
-        content.append(ft.Text("没有匹配的任务。", color=ft.Colors.GREY))
+        content.append(empty_hint("没有匹配的任务。"))
     else:
         content.append(
-            shad.Table(
+            DataTable(
                 columns=[
-                    shad.TableColumn("任务名", width=_COL_NAME_WIDTH),
-                    shad.TableColumn("描述", fill=True),
-                    shad.TableColumn("脚本", width=_COL_SCRIPT_WIDTH),
-                    shad.TableColumn("用例数", width=_COL_COUNT_WIDTH),
-                    shad.TableColumn("参数", width=_COL_PARAM_WIDTH),
-                    shad.TableColumn("操作", width=_COL_ACTION_WIDTH),
+                    # 文本列 fill 自适应拉宽（width 为最小宽、无上限）；
+                    # 窗口窄于各列最小宽之和时表格自动横向滚动
+                    TableColumn("任务名", "name", width=_COL_NAME_WIDTH, fill=True, sortable=True),
+                    TableColumn("描述", "desc", width=150, fill=True),
+                    TableColumn("脚本", "script", width=_COL_SCRIPT_WIDTH, fill=True),
+                    TableColumn("用例数", "count", width=_COL_COUNT_WIDTH, align="center"),
+                    TableColumn("参数", "params", width=_COL_PARAM_WIDTH, fill=True),
+                    TableColumn(
+                        "操作", "actions", width=_COL_ACTION_WIDTH,
+                        formatter=lambda r: ft.Row(
+                            [
+                                btn("编辑", lambda e, i=r.data: start_edit(i)),
+                                btn(
+                                    "删除",
+                                    lambda e, i=r.data: on_delete_request(i),
+                                    color=ft.Colors.RED,
+                                ),
+                            ],
+                            spacing=8,
+                        ),
+                    ),
                 ],
                 rows=[
-                    shad.TableRow(
-                        cells=[
-                            shad.TableCell(t.name),
-                            shad.TableCell(t.description),
-                            shad.TableCell(t.script_name or "-"),
-                            shad.TableCell(str(len(t.case_keys))),
-                            shad.TableCell(
-                                ", ".join(
-                                    f"{p.name}[{_KIND_LABELS[p.kind]}]"
-                                    for p in t.params
-                                )
+                    TableRow(
+                        key=f"task-{i}",
+                        values={
+                            "name": t.name,
+                            "desc": t.description,
+                            "script": t.script_name or "-",
+                            "count": str(len(t.case_keys)),
+                            "params": ", ".join(
+                                f"{p.name}[{_KIND_LABELS[p.kind]}]" for p in t.params
                             ),
-                            shad.TableCell(
-                                ft.Row(
-                                    [
-                                        btn(
-                                            "编辑",
-                                            lambda e, i=i: start_edit(i),
-                                        ),
-                                        btn(
-                                            "删除",
-                                            lambda e, i=i: on_delete_request(i),
-                                            color=ft.Colors.RED,
-                                        ),
-                                    ],
-                                    spacing=8,
-                                )
-                            ),
-                        ]
+                        },
+                        data=i,
                     )
                     for i, t in visible_tasks
                 ],

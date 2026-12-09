@@ -7,16 +7,17 @@ import flet_shadcn_ui as shad
 
 from models import Case, CaseSet, Script
 from services import canoe_parser, script_importers, script_store
-from views.ui_kit import show_message
+from views.data_table import DataTable, TableColumn, TableRow
+from views.ui_kit import confirm_dialog, empty_hint, page_title, show_message
 
 # 各导入类型的菜单图标（暂无图标时为 None，可按 kind 补充）
 _MENU_ICONS: dict = {}
 
 
-# 表格列宽（逻辑像素），可按需调整
-_COL_FILE_WIDTH = 280
-_COL_NAME_WIDTH = 340
-_COL_TAG_WIDTH = 220
+# 表格列宽（逻辑像素）：为各列最小宽；文本列 fill 自适应拉宽、无上限，
+# 窗口窄于各列最小宽之和时表格自动横向滚动
+_COL_TREE_WIDTH = 320
+_COL_TAG_WIDTH = 180
 
 
 def _count_cases(cases: list[Case]) -> int:
@@ -59,102 +60,63 @@ def _shift_script_keys(keys: list[str], deleted: int) -> list[str]:
     return result
 
 
-def _table_rows(
-    cases: list[Case], open_groups: list[str], depth: int = 0, prefix: str = ""
-) -> list[shad.TableRow]:
-    """递归生成树形表格行：CaseSet 为可收起的分组行（加粗 + 展开箭头），
-    SingleCase 为缩进的用例行。默认全部收起，只有 ``open_groups`` 中的
-    分组键会展开显示子行。"""
-    rows: list[shad.TableRow] = []
+def _case_rows(cases: list[Case], prefix: str = "") -> list[TableRow]:
+    """把用例树转成 DataTable 行树：CaseSet 为分组行（children 嵌套、可任意层级），
+    SingleCase 为叶子行。行键沿用 ``prefix}i`` / ``{key}.`` 方案，与
+    :func:`_group_keys` / :func:`_shift_script_keys` 的键格式保持一致。"""
+    rows: list[TableRow] = []
     for i, case in enumerate(cases):
         key = f"{prefix}{i}"
         if isinstance(case, CaseSet):
-            is_open = key in open_groups
-            arrow = ft.Icon(
-                ft.Icons.KEYBOARD_ARROW_DOWN if is_open else ft.Icons.KEYBOARD_ARROW_RIGHT,
-                size=20,
+            rows.append(
+                TableRow(
+                    key=key,
+                    values={
+                        "name": case.title or case.name,
+                        "tags": "",
+                        "desc": case.description,
+                    },
+                    children=_case_rows(case.cases, f"{key}."),
+                )
             )
-            title = ft.Text(case.title or case.name, weight=ft.FontWeight.BOLD)
-            if depth == 0:
-                # 文件行：标题放在“文件”列
-                cells = [
-                    shad.TableCell(ft.Row([arrow, title], spacing=4, tight=True)),
-                    shad.TableCell(""),
-                    shad.TableCell(""),
-                    shad.TableCell(case.description),
-                ]
-            else:
-                # 类/子分组行：标题缩进放在“用例名”列
-                cells = [
-                    shad.TableCell(""),
-                    shad.TableCell(
-                        ft.Row(
-                            [ft.Container(width=depth * 24), arrow, title],
-                            spacing=4,
-                            tight=True,
-                        )
-                    ),
-                    shad.TableCell(""),
-                    shad.TableCell(case.description),
-                ]
-            rows.append(shad.TableRow(cells=cells, data=key))
-            if is_open:
-                rows.extend(_table_rows(case.cases, open_groups, depth + 1, f"{key}."))
         else:
             rows.append(
-                shad.TableRow(
-                    cells=[
-                        shad.TableCell(""),
-                        shad.TableCell(
-                            ft.Row(
-                                [
-                                    ft.Container(width=depth * 24),
-                                    ft.Text(case.name),
-                                ],
-                                tight=True,
-                            )
-                        ),
-                        shad.TableCell(", ".join(case.tags)),
-                        shad.TableCell(case.description),
-                    ]
+                TableRow(
+                    key=key,
+                    values={
+                        "name": case.name,
+                        "tags": ", ".join(case.tags),
+                        "desc": case.description,
+                    },
                 )
             )
     return rows
 
 
 def _cases_table(
-    script: Script, open_groups: list[str], toggle_group, group_prefix: str = ""
-) -> shad.Table:
-    """用例表格（树形层级展示，分组行默认收起、点击可展开）。脚本只做解析，不展示测试结果。"""
-    def on_row_click(e):
-        key = e.control.rows[int(e.data)].data
-        if key is not None:
-            toggle_group(key)
-
-    return shad.Table(
+    script: Script, open_groups: list[str], on_expand_change, group_prefix: str = ""
+) -> DataTable:
+    """用例表格（手风琴树形分组，支持嵌套分组；点击分组行/箭头展开收起）。"""
+    return DataTable(
         columns=[
-            shad.TableColumn("文件", width=_COL_FILE_WIDTH),
-            shad.TableColumn("用例名", width=_COL_NAME_WIDTH),
-            shad.TableColumn("标签", width=_COL_TAG_WIDTH),
-            shad.TableColumn("描述", fill=True),
+            TableColumn("文件 / 用例名", "name", width=_COL_TREE_WIDTH, fill=True, tree=True),
+            TableColumn("标签", "tags", width=_COL_TAG_WIDTH),
+            TableColumn("描述", "desc", width=200, fill=True),
         ],
-        rows=_table_rows(script.cases, open_groups, prefix=group_prefix),
-        on_row_click=on_row_click,
+        rows=_case_rows(script.cases, prefix=group_prefix),
+        expanded_keys=open_groups,
+        on_expand_change=on_expand_change,
     )
 
 
 def _script_item(
-    index: int, script: Script, on_edit, open_groups, toggle_group, on_delete
+    index: int, script: Script, on_edit, open_groups, on_expand_change, on_delete
 ) -> shad.AccordionItem:
     def commit(e):
         on_edit(index, e.control.data, e.control.value or "")
 
     def on_delete_click(e):
-        def close_dialog(e):
-            ft.context.page.pop_dialog()
-
-        def confirm_delete(e):
-            ft.context.page.pop_dialog()
+        def confirm():
             on_delete(index)
 
         ref_tasks, ref_plans = script_store.find_references(index)
@@ -164,30 +126,10 @@ def _script_item(
                 f"将同时删除引用它的 {len(ref_tasks)} 个任务、"
                 f"{len(ref_plans)} 个计划。"
             )
-        ft.context.page.show_dialog(
-            ft.AlertDialog(
-                modal=True,
-                title=ft.Text("删除脚本"),
-                content=ft.Text(
-                    f"确定删除“{script.name or '未命名脚本'}”吗？{warn}此操作不可恢复。"
-                ),
-                actions=[
-                    ft.Container(
-                        content=ft.Text("取消"),
-                        padding=10,
-                        border_radius=8,
-                        ink=True,
-                        on_click=close_dialog,
-                    ),
-                    ft.Container(
-                        content=ft.Text("删除", color=ft.Colors.RED),
-                        padding=10,
-                        border_radius=8,
-                        ink=True,
-                        on_click=confirm_delete,
-                    ),
-                ],
-            )
+        confirm_dialog(
+            f"确定删除“{script.name or '未命名脚本'}”吗？{warn}此操作不可恢复。",
+            confirm,
+            title="删除脚本",
         )
 
     return shad.AccordionItem(
@@ -233,7 +175,7 @@ def _script_item(
                     on_submit=commit,
                     on_blur=commit,
                 ),
-                _cases_table(script, open_groups, toggle_group, f"{index}/"),
+                _cases_table(script, open_groups, on_expand_change, f"{index}/"),
             ],
             spacing=12,
         ),
@@ -255,11 +197,8 @@ def ScriptView():
     )
     picker_ref = ft.use_ref(None)
 
-    def toggle_group(key):
-        if key in open_groups:
-            set_open_groups(lambda prev: [k for k in prev if k != key])
-        else:
-            set_open_groups(lambda prev: [*prev, key])
+    def on_expand_change(new_keys):
+        set_open_groups(sorted(new_keys))
 
     def edit_script(index, field, value):
         script_store.update_script(
@@ -348,11 +287,11 @@ def ScriptView():
         )
 
     content: list[ft.Control] = [
-        ft.Text("脚本", size=28, weight=ft.FontWeight.BOLD),
+        page_title("脚本"),
     ]
     if not scripts:
         content.append(
-            ft.Text("点击右下角 + 号，导入测试用例", color=ft.Colors.GREY)
+            empty_hint("点击右下角 + 号，导入测试用例")
         )
     else:
         content.append(
@@ -362,7 +301,7 @@ def ScriptView():
                 on_change=lambda e: set_expanded(list(e.control.value or [])),
                 items=[
                     _script_item(
-                        i, script, edit_script, open_groups, toggle_group, delete_script
+                        i, script, edit_script, open_groups, on_expand_change, delete_script
                     )
                     for i, script in enumerate(scripts)
                 ],
