@@ -277,15 +277,26 @@ def _wait_configuration_loaded(app, cfg_path: Path, timeout: float) -> bool:
         time.sleep(0.2)
 
 
-def _create_canoe():
-    """创建启用 COM 事件并清理失效 gen_py 缓存的 py_canoe 会话。"""
+_gen_py_cleaned = False
+
+
+def create_canoe_session(py_canoe_log_dir: str = ""):
+    """创建 py_canoe 会话。gen_py 缓存只在进程内首次创建时清理：
+    同进程后续会话再次清理会让已加载的 COM 包装类失效（Sequence 项变为 None，用例枚举为空）。
+    """
+    global _gen_py_cleaned
     from py_canoe import CANoe
 
+    kwargs = {"clean_gen_py_cache": not _gen_py_cleaned}
+    _gen_py_cleaned = True
+    if py_canoe_log_dir:
+        kwargs["py_canoe_log_dir"] = py_canoe_log_dir
     try:
-        return CANoe(clean_gen_py_cache=True)
+        return CANoe(**kwargs)
     except TypeError:
         # py-canoe 旧版本没有 clean_gen_py_cache 参数：保持兼容。
-        return CANoe()
+        kwargs.pop("clean_gen_py_cache")
+        return CANoe(**kwargs)
 
 
 def parse_canoe_cfg(cfg_path: Path | str) -> Script:
@@ -304,7 +315,7 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
         raise ValueError(f"请选择 CANoe 工程的 .cfg 文件：{cfg_path}")
 
     try:
-        canoe = _create_canoe()
+        canoe = create_canoe_session()
     except ImportError as ex:
         raise RuntimeError("缺少 py_canoe 库，请先执行：pip install py-canoe") from ex
 

@@ -7,11 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from services import canoe_parser
 from services.canoe_parser import (
     NoTestDataError,
     _build_script,
     _module_cases,
     _sequence_tree_cases,
+    create_canoe_session,
     parse_canoe_cfg,
 )
 
@@ -115,6 +117,25 @@ def test_build_script_maps_hierarchy():
     assert module_set.title == "DiagModule"
     assert [c.name for c in module_set.cases] == ["tc_001", "tc_002"]
     assert module_set.cases[0].description == "诊断会话"
+
+
+def test_create_canoe_session_cleans_gen_py_cache_only_once(monkeypatch):
+    """同进程后续会话不得再清理 gen_py：否则 COM 包装失效，用例枚举为空。"""
+    calls = []
+
+    class FakeCANoe:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    mod_canoe = types.ModuleType("py_canoe")
+    mod_canoe.CANoe = FakeCANoe
+    monkeypatch.setitem(sys.modules, "py_canoe", mod_canoe)
+    monkeypatch.setattr(canoe_parser, "_gen_py_cleaned", False)
+
+    canoe_parser.create_canoe_session("log")
+    canoe_parser.create_canoe_session("log")
+
+    assert [c["clean_gen_py_cache"] for c in calls] == [True, False]
 
 
 def test_module_without_cases_does_not_create_fake_leaf():

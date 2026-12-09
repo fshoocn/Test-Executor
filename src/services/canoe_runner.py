@@ -46,7 +46,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
 
     返回 ExecResult；成功 = 无失败且有通过（跳过的未勾选用例不计）。
     """
-    from py_canoe import CANoe  # 延迟导入，避免非 CANoe 任务也加载 COM
+    from services.canoe_parser import create_canoe_session  # 延迟导入，避免非 CANoe 任务也加载 COM
 
     cfg = task.script_path
     slog = _session_logger(task, plan_log)
@@ -60,10 +60,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
         return ExecResult(ok=False, message="勾选用例为空或无法从用例 key 解析出测试模块")
 
     log_dir = _canoe_log_dir(task)
-    try:
-        app = CANoe(py_canoe_log_dir=log_dir, clean_gen_py_cache=True)
-    except TypeError:
-        app = CANoe(py_canoe_log_dir=log_dir)
+    app = create_canoe_session(log_dir)
     started = time.time()
     passed = failed = total = 0
     report_paths: list[str] = []

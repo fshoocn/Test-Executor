@@ -107,15 +107,27 @@ def TestView():
                             shad.TableCell(
                                 ft.Column(
                                     [
-                                        ft.Text(
-                                            t.report_path or "—",
-                                            size=11,
-                                            selectable=True,
+                                        ft.Row(
+                                            [
+                                                ft.Text(
+                                                    t.report_path or "—",
+                                                    size=11,
+                                                    no_wrap=True,
+                                                    selectable=True,
+                                                )
+                                            ],
+                                            scroll=ft.ScrollMode.AUTO,
                                         ),
-                                        ft.Text(
-                                            t.log_dir or "—",
-                                            size=11,
-                                            selectable=True,
+                                        ft.Row(
+                                            [
+                                                ft.Text(
+                                                    t.log_dir or "—",
+                                                    size=11,
+                                                    no_wrap=True,
+                                                    selectable=True,
+                                                )
+                                            ],
+                                            scroll=ft.ScrollMode.AUTO,
                                         ),
                                     ],
                                     spacing=0,
