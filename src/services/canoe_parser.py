@@ -280,6 +280,25 @@ def _wait_configuration_loaded(app, cfg_path: Path, timeout: float) -> bool:
 _gen_py_cleaned = False
 
 
+def _quit_canoe(canoe) -> None:
+    """解析完成后退出 CANoe、关闭工程并释放 COM 口（容错，不影响解析结果）。
+
+    打开与附着两种会话都必须真正 ``quit()``：仅 ``close()`` 断开 COM 会话
+    不会关闭工程，CANoe 进程会一直占用 COM 口。旧版 py_canoe 的 ``quit()``
+    不接受 timeout 参数，回退裸调用；退出失败时至少断开 COM 会话。
+    """
+    application = getattr(canoe, "application", None)
+    try:
+        try:
+            canoe.quit(timeout=QUIT_TIMEOUT_S)
+        except TypeError:
+            canoe.quit()  # 旧版 quit() 不接受 timeout 参数
+        return
+    except Exception:
+        pass
+    _try(lambda: application.close())  # 退出失败：至少断开 COM 会话
+
+
 def create_canoe_session(py_canoe_log_dir: str = ""):
     """创建 py_canoe 会话。gen_py 缓存只在进程内首次创建时清理：
     同进程后续会话再次清理会让已加载的 COM 包装类失效（Sequence 项变为 None，用例枚举为空）。
@@ -304,7 +323,10 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
 
     优先附着到已加载目标工程；否则以正常 GUI 模式（``visible=True``）
     打开工程并启用 COM 事件等待 Open 完成；只读取测试配置树中的静态数据，
-    不启动 measurement、不执行测试；解析完成后关闭 CANoe。
+    不启动 measurement、不执行测试。
+
+    解析完成后（无论成功失败）统一 :func:`_quit_canoe` 退出 CANoe 并关闭
+    工程，释放 COM 口；仅断开 COM 会话不关工程会让 CANoe 一直占用 COM 口。
 
     工程未加载完成时**不读取**测试树（半加载数据残缺且不可信）：``open()``
     超时后再等 :data:`OPEN_GRACE_S` 秒宽限确认就绪，仍未就绪则抛
@@ -320,13 +342,11 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
         raise RuntimeError("缺少 py_canoe 库，请先执行：pip install py-canoe") from ex
 
     application = None
-    attached_to_active = False
     try:
         try:
             if canoe.attach_to_active_application():
                 application = canoe.application
                 if _wait_configuration_loaded(canoe, cfg_path, 1):
-                    attached_to_active = True
                     return _build_script(cfg_path, application)
         except (AttributeError, TypeError):
             pass
@@ -357,14 +377,5 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
             )
         return _build_script(cfg_path, application)
     finally:
-        try:
-            if attached_to_active:
-                close = getattr(application, "close", None)
-                if callable(close):
-                    close()
-                else:
-                    canoe.application.close()
-            else:
-                canoe.quit(timeout=QUIT_TIMEOUT_S)
-        except Exception:
-            pass
+        # 成功/失败都退出 CANoe 并关闭工程，避免一直占用 COM 口
+        _quit_canoe(canoe)

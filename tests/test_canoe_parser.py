@@ -425,7 +425,7 @@ def test_parse_reads_after_load_completes_in_grace(monkeypatch):
 
 
 def test_parse_attaches_to_already_loaded_configuration(monkeypatch):
-    """目标工程已打开时不再调用 Open 或 Quit，只断开附着会话。"""
+    """目标工程已打开时不再调用 Open，解析后仍退出 CANoe 释放 COM 口。"""
     from services import canoe_parser
 
     module = FakeModule("Mod", cases=[FakeCase("tc_1")])
@@ -442,8 +442,7 @@ def test_parse_attaches_to_already_loaded_configuration(monkeypatch):
 
     app = get_app()
     assert app.open_kwargs is None
-    assert app.quit_timeouts == []
-    assert app.application.closed is True
+    assert app.quit_timeouts == [canoe_parser.QUIT_TIMEOUT_S]  # 附着也退出，不占 COM 口
     assert script.cases[0].title == "Mod"
     assert app.application.configuration.reads == 1
 
@@ -461,3 +460,47 @@ def test_wait_configuration_loaded_uses_configuration_full_name(monkeypatch):
     )
 
     assert canoe_parser._wait_configuration_loaded(app, target, 0)
+
+
+# ---- 解析完成后必须退出 CANoe（不占 COM 口） ----
+
+
+def test_parse_quits_canoe_even_on_failure(monkeypatch):
+    """解析失败（未加载完成）也必须退出 CANoe，不能残留占用 COM 口。"""
+    from services import canoe_parser
+
+    get_app = _install_fake_py_canoe(monkeypatch, opened=False)
+    monkeypatch.setattr(canoe_parser, "OPEN_GRACE_S", 0)
+
+    with pytest.raises(RuntimeError):
+        parse_canoe_cfg(Path("demo.cfg"))
+
+    assert get_app().quit_timeouts == [canoe_parser.QUIT_TIMEOUT_S]
+
+
+def test_quit_canoe_falls_back_to_bare_quit_without_timeout_kw(monkeypatch):
+    """旧版 py_canoe 的 quit() 不接受 timeout 参数时回退裸调用。"""
+    calls = []
+
+    class LegacyCANoe:
+        application = SimpleNamespace()
+
+        def quit(self):
+            calls.append("quit")
+
+    canoe_parser._quit_canoe(LegacyCANoe())
+    assert calls == ["quit"]
+
+
+def test_quit_canoe_detaches_com_when_quit_fails():
+    """quit 失败时至少 close() 断开 COM 会话，且不向外抛异常。"""
+    closed = []
+
+    class BrokenCANoe:
+        application = SimpleNamespace(close=lambda: closed.append(True))
+
+        def quit(self, timeout=None):
+            raise RuntimeError("com gone")
+
+    canoe_parser._quit_canoe(BrokenCANoe())
+    assert closed == [True]
