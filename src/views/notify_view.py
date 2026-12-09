@@ -13,10 +13,17 @@ import flet as ft
 import flet_shadcn_ui as shad
 
 from models import NotificationChannel
-from services import notify_service, notify_store
-from services import notifiers
+from services import notifiers, notify_service, notify_store
 from services.template_engine import TemplateError
-from views.ui_kit import btn, show_message
+from views.ui_kit import (
+    btn,
+    confirm_dialog,
+    empty_hint,
+    page_title,
+    required_error,
+    section_title,
+    show_message,
+)
 
 CHANNEL_OPTIONS = [
     ft.dropdown.Option(key="feishu_webhook", text="飞书 Webhook 机器人"),
@@ -44,7 +51,7 @@ _VARIABLE_HELP = """\
                         passed/failed/total/duration/message）"""
 
 
-def _channel_form(title, draft, cb):
+def _channel_form(title, draft, show_errors, cb):
     """新建/编辑通知渠道的表单（含消息模板编辑器与变量说明）。"""
     return ft.Column(
         [
@@ -52,9 +59,10 @@ def _channel_form(title, draft, cb):
             ft.Row(
                 [
                     ft.TextField(
-                        label="渠道名称",
+                        label="渠道名称（必填）",
                         value=draft.name,
                         expand=True,
+                        error=required_error(draft.name, show_errors),
                         on_change=lambda e: cb["field"]("name", e),
                     ),
                     ft.Dropdown(
@@ -68,22 +76,19 @@ def _channel_form(title, draft, cb):
                 spacing=12,
             ),
             ft.TextField(
-                label="Webhook 地址",
+                label="Webhook 地址（必填）",
                 value=draft.webhook_url,
                 hint_text="https://open.feishu.cn/open-apis/bot/v2/hook/...",
+                error=required_error(draft.webhook_url, show_errors),
                 on_change=lambda e: cb["field"]("webhook_url", e),
             ),
-            ft.Checkbox(
-                label="启用该渠道（计划执行完成后自动发送通知）",
-                value=draft.enabled,
-                on_change=cb["enabled"],
-            ),
-            ft.Text("消息模板", size=16, weight=ft.FontWeight.BOLD),
+            section_title("消息模板（必填）"),
             ft.TextField(
                 value=draft.template,
                 multiline=True,
                 min_lines=10,
                 max_lines=18,
+                error=required_error(draft.template, show_errors),
                 on_change=lambda e: cb["field"]("template", e),
             ),
             ft.Container(
@@ -100,7 +105,7 @@ def _channel_form(title, draft, cb):
             ),
             ft.Row(
                 [
-                    btn("保存", cb["save"], primary=True, disabled=not draft.name.strip()),
+                    btn("保存", cb["save"], primary=True),
                     btn("预览效果", cb["preview"]),
                     btn("测试发送", cb["test_send"]),
                     btn("取消", cb["cancel"]),
@@ -114,12 +119,7 @@ def _channel_form(title, draft, cb):
 
 
 def _channel_item(index, channel, cb):
-    """已保存渠道卡片：概要信息 + 操作按钮。"""
-    status_chip = (
-        ft.Text("已启用", size=12, color=ft.Colors.GREEN)
-        if channel.enabled
-        else ft.Text("已停用", size=12, color=ft.Colors.GREY)
-    )
+    """已保存渠道卡片：概要信息 + 启用开关与操作按钮。"""
     return shad.AccordionItem(
         value=f"channel-{index}",
         title=f"{channel.name or '未命名渠道'}（飞书 Webhook 机器人）",
@@ -127,7 +127,6 @@ def _channel_item(index, channel, cb):
             [
                 ft.Row(
                     [
-                        status_chip,
                         ft.Text(channel.webhook_url, size=12, color=ft.Colors.GREY, expand=True),
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -140,11 +139,18 @@ def _channel_item(index, channel, cb):
                 ),
                 ft.Row(
                     [
+                        ft.Checkbox(
+                            label="启用",
+                            value=channel.enabled,
+                            data=index,
+                            on_change=lambda e, i=index: cb["toggle_enabled"](i, e),
+                        ),
                         btn("编辑", lambda e, i=index: cb["edit"](i)),
                         btn("测试发送", lambda e, i=index: cb["test_send_saved"](i)),
                         btn("删除", lambda e, i=index: cb["delete_request"](i), color=ft.Colors.RED),
                     ],
                     spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ],
             spacing=10,
@@ -157,6 +163,7 @@ def NotifyView():
     channels, set_channels = ft.use_state(notify_store.get_channels())
     draft, set_draft = ft.use_state(None)
     draft_index, set_draft_index = ft.use_state(None)
+    show_errors, set_show_errors = ft.use_state(False)
     expanded, set_expanded = ft.use_state([])
 
     def refresh():
@@ -164,10 +171,12 @@ def NotifyView():
 
     def start_create(e):
         set_draft_index(None)
+        set_show_errors(False)
         set_draft(NotificationChannel(name=f"通知渠道 {len(channels) + 1}"))
 
     def start_edit(index):
         set_draft_index(index)
+        set_show_errors(False)
         set_draft(replace(channels[index]))
 
     def on_cancel(e):
@@ -177,10 +186,20 @@ def NotifyView():
     def on_field(field, e):
         set_draft(replace(draft, **{field: e.control.value or ""}))
 
-    def on_enabled(e):
-        set_draft(replace(draft, enabled=bool(e.control.value)))
+    def on_toggle_enabled(index, e):
+        channel = replace(notify_store.get_channels()[index], enabled=bool(e.control.value))
+        notify_store.update_channel(index, channel)
+        refresh()
 
     def on_save(e):
+        # 必填校验：渠道名称、Webhook 地址、消息模板
+        if (
+            not draft.name.strip()
+            or not draft.webhook_url.strip()
+            or not draft.template.strip()
+        ):
+            set_show_errors(True)  # 必填项未填写：显示错误提示
+            return
         channel = replace(draft, name=draft.name.strip())
         try:
             notify_service.render_template(channel.template, notify_service.sample_context())
@@ -194,6 +213,7 @@ def NotifyView():
         refresh()
         set_draft(None)
         set_draft_index(None)
+        set_show_errors(False)
 
     def on_preview(e):
         try:
@@ -246,43 +266,19 @@ def NotifyView():
         show_message(msg, title="发送成功" if ok else "发送失败")
 
     def on_delete_request(index):
-        def close_dialog(e):
-            ft.context.page.pop_dialog()
-
-        def confirm(e):
-            ft.context.page.pop_dialog()
+        def confirm():
             notify_store.delete_channel(index)
             refresh()
 
-        ft.context.page.show_dialog(
-            ft.AlertDialog(
-                modal=True,
-                title=ft.Text("删除通知渠道"),
-                content=ft.Text(
-                    f"确定删除“{channels[index].name or '未命名渠道'}”吗？此操作不可恢复。"
-                ),
-                actions=[
-                    ft.Container(
-                        content=ft.Text("取消"),
-                        padding=10,
-                        border_radius=8,
-                        ink=True,
-                        on_click=close_dialog,
-                    ),
-                    ft.Container(
-                        content=ft.Text("删除", color=ft.Colors.RED),
-                        padding=10,
-                        border_radius=8,
-                        ink=True,
-                        on_click=confirm,
-                    ),
-                ],
-            )
+        confirm_dialog(
+            f"确定删除“{channels[index].name or '未命名渠道'}”吗？此操作不可恢复。",
+            confirm,
+            title="删除通知渠道",
         )
 
     cb = {
         "field": on_field,
-        "enabled": on_enabled,
+        "toggle_enabled": on_toggle_enabled,
         "save": on_save,
         "preview": on_preview,
         "test_send": on_test_send,
@@ -293,11 +289,10 @@ def NotifyView():
     }
 
     content: list[ft.Control] = [
-        ft.Text("通知", size=28, weight=ft.FontWeight.BOLD),
-        ft.Text(
+        page_title("通知"),
+        empty_hint(
             "配置通知渠道与消息模板；测试计划执行完成后，"
-            "执行结果将按模板渲染并推送到已启用的渠道。",
-            color=ft.Colors.GREY,
+            "执行结果将按模板渲染并推送到已启用的渠道。"
         ),
     ]
     if draft is not None:
@@ -305,13 +300,12 @@ def NotifyView():
             _channel_form(
                 "新建通知渠道" if draft_index is None else "编辑通知渠道",
                 draft,
+                show_errors,
                 cb,
             )
         )
     elif not channels:
-        content.append(
-            ft.Text("暂无通知渠道，点击右下角 + 号添加。", color=ft.Colors.GREY)
-        )
+        content.append(empty_hint("暂无通知渠道，点击右下角 + 号添加。"))
     else:
         content.append(
             shad.Accordion(
