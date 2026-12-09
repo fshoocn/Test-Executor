@@ -49,7 +49,7 @@ def task_log(sink: Sink | None = None, file: Path | None = None) -> Sink:
                 with open(file, "a", encoding="utf-8") as f:
                     f.write(stamped + "\n")
             except OSError:
-                pass
+                logger.exception("写入会话日志失败：%s", file)
         logger.info("%s", line)
 
     return log

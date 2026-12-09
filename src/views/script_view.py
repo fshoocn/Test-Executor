@@ -6,9 +6,11 @@ import flet as ft
 import flet_shadcn_ui as shad
 
 from models import Case, CaseSet, Script
-from services import canoe_parser, script_importers, script_store
+from services import app_log, canoe_parser, script_importers, script_store
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import confirm_dialog, empty_hint, page_title, show_message
+
+logger = app_log.get_logger(__name__)
 
 # 各导入类型的菜单图标（暂无图标时为 None，可按 kind 补充）
 _MENU_ICONS: dict = {}
@@ -249,6 +251,7 @@ def ScriptView():
             show_message("该工程中未读取到任何数据")
             return
         except Exception as ex:
+            logger.exception("脚本导入失败：%s", path)
             show_message(str(ex), title="解析失败")
             return
         finally:

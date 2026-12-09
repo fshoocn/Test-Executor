@@ -14,6 +14,10 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
+from services import app_log
+
+logger = app_log.get_logger(__name__)
+
 
 class JsonListStore:
     """元素为实体对象的 JSON 数组存档（懒加载、损坏自恢复）。"""
@@ -34,6 +38,7 @@ class JsonListStore:
                 self._items[:] = [self._from_dict(d) for d in raw]
             except (json.JSONDecodeError, OSError, KeyError, TypeError, ValueError):
                 # 存档损坏不阻塞启动，从空列表开始
+                logger.exception("存档损坏，从空列表开始：%s", self.file)
                 self._items.clear()
 
     def _save(self) -> None:

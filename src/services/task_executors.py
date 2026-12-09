@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Protocol
 
 from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam
-from services import paths, python_runtime
+from services import app_log, paths, python_runtime
+
+logger = app_log.get_logger(__name__)
 
 
 class TaskExecutor(Protocol):
@@ -201,6 +203,7 @@ class PytestExecutor:
             failed = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
             return total, total - failed, failed
         except (ET.ParseError, OSError, ValueError):
+            logger.exception("解析 JUnit 报告失败，用例统计记为 0：%s", xml_path)
             return 0, 0, 0
 
 

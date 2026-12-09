@@ -76,16 +76,20 @@ def discover(folder: Path | str, timeout: int = 120) -> list[PytestOption]:
     env = python_runtime.subprocess_env(python)
     env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     logger.info("pytest --help（%s）：解释器 %s", folder, python)
-    proc = subprocess.run(
-        [python, "-m", "pytest", "--help"],
-        cwd=str(folder),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-        timeout=timeout,
-    )
+    try:
+        proc = subprocess.run(
+            [python, "-m", "pytest", "--help"],
+            cwd=str(folder),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        logger.exception("pytest --help 无法执行（解释器 %s，目录 %s）", python, folder)
+        raise
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-5:]
         logger.error("pytest --help 返回码 %s：%s", proc.returncode, " | ".join(tail))

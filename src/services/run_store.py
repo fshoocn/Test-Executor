@@ -13,7 +13,9 @@ from datetime import datetime
 from pathlib import Path
 
 from models import PlanRun, RunStatus
-from services import paths
+from services import app_log, paths
+
+logger = app_log.get_logger(__name__)
 
 DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "runs.json"
@@ -37,6 +39,7 @@ def _ensure_loaded() -> None:
             raw = json.loads(STORE_FILE.read_text(encoding="utf-8"))
             _runs[:] = [PlanRun.from_dict(d) for d in raw][-_MAX_HISTORY:]
         except (json.JSONDecodeError, OSError, KeyError, TypeError, ValueError):
+            logger.exception("运行记录存档损坏，已忽略历史记录：%s", STORE_FILE)
             _runs.clear()
 
 
@@ -66,7 +69,7 @@ def _notify() -> None:
                 try:
                     cb()
                 except Exception:
-                    pass
+                    logger.exception("运行状态监听器执行失败")
 
         timer = threading.Timer(0.2, fire)
         timer.daemon = True
@@ -128,7 +131,7 @@ def _append_line(run: PlanRun, line: str) -> None:
             with open(run.log_file, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
         except OSError:
-            pass
+            logger.exception("写入运行日志文件失败：%s", run.log_file)
 
 
 def _log_file_path(run: PlanRun) -> str:

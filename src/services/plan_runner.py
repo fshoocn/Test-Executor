@@ -22,6 +22,8 @@ from models import (
 )
 from services import app_log, notify_service, plan_service, run_store, task_executors
 
+logger = app_log.get_logger(__name__)
+
 
 def start_plan_run(plan: TestPlan, all_tasks: list[Task]) -> PlanRun:
     """发起一次计划执行（后台线程），返回运行记录。"""
@@ -66,6 +68,7 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task]) -> None:
         try:
             res = _execute_task(task, params, log)
         except Exception as ex:  # 任务执行异常不中断整个计划流程
+            logger.exception("任务 [%s] 执行异常", task.name)
             res = ExecResult(ok=False, message=f"{type(ex).__name__}: {ex}")
             log(f"任务执行异常：{res.message}")
 
@@ -101,6 +104,7 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task]) -> None:
     try:
         notify_service.notify_run(run, plan.notify_channels, log)
     except Exception as ex:
+        logger.exception("计划通知发送异常")
         log(f"!! 通知发送异常: {type(ex).__name__}: {ex}")
     run_store.finish(run)
 

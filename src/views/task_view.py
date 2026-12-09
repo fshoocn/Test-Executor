@@ -10,7 +10,7 @@ from pathlib import Path
 import flet as ft
 
 from models import CaseSet, ParamKind, ParamSource, Task, TaskParam
-from services import pytest_options, script_store, task_store
+from services import app_log, pytest_options, script_store, task_store
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     PARAM_KIND_OPTIONS,
@@ -23,6 +23,8 @@ from views.ui_kit import (
     section_title,
     show_message,
 )
+
+logger = app_log.get_logger(__name__)
 
 _SOURCE_LABELS = {ParamSource.ENV: "环境变量", ParamSource.OPTION: "pytest 选项"}
 
@@ -646,6 +648,7 @@ def TaskView():
         try:
             found = await asyncio.to_thread(pytest_options.discover, folder)
         except Exception as ex:
+            logger.exception("发现 pytest 选项失败：%s", folder)
             show_message(f"发现选项失败：\n{ex}", title="发现失败")
             return
         set_discovered(found)

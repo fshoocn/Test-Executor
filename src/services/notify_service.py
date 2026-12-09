@@ -27,7 +27,9 @@ from datetime import datetime
 from typing import Callable
 
 from models import PlanRun, RunStatus, TaskResult
-from services import notify_store, notifiers, template_engine
+from services import app_log, notify_store, notifiers, template_engine
+
+logger = app_log.get_logger(__name__)
 
 __all__ = ["build_context", "render_template", "notify_run", "sample_context"]
 
@@ -157,6 +159,7 @@ def notify_run(
             _log(f"渠道「{name}」发送失败: {ex}")
             continue
         except Exception as ex:  # 通知链路任何异常都不允许中断测试
+            logger.exception("通知渠道 %s 发送异常", name)
             _log(f"渠道「{name}」发送异常: {type(ex).__name__}: {ex}")
             continue
         sent += 1

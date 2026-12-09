@@ -36,10 +36,14 @@ class NoTestDataError(RuntimeError):
     """工程中未读取到任何测试数据。"""
 
 
-def _try(fn, default=None):
+def _try(fn, default=None, what: str | None = None):
+    """调用 fn，失败返回 default。传入 what 时失败会记录异常堆栈（用于关键调用，
+    探测性调用不传，避免正常的接口探测刷屏）。"""
     try:
         return fn()
     except Exception:
+        if what:
+            logger.exception("%s 失败", what)
         return default
 
 
@@ -53,11 +57,14 @@ def run_with_typed_module(module, fn):
     proxy = getattr(module, "com_object", None)
     session = getattr(proxy, "_session", None)
     if session is None:
+        logger.info("强类型读取：模块 %s 没有 COM 会话，跳过", getattr(module, "name", "?"))
         return None
 
     def call():
+        import win32com
         import win32com.client.gencache
 
+        logger.info("强类型读取：gen_py 目录 %s", getattr(win32com, "__gen_path__", "?"))
         raw = session._resolve_handle(proxy._handle)
         tlib = win32com.client.gencache.EnsureModule(
             "{7F31DEB0-5BCC-11D3-8562-00105A3E017B}", 0, 1, 76  # CANoe 类型库
@@ -65,7 +72,11 @@ def run_with_typed_module(module, fn):
         typed = tlib.ITSTestModule7.ITSTestModule7(raw._oleobj_)  # Ex 接口
         return fn(typed)
 
-    return _try(lambda: session.invoke(call))
+    try:
+        return session.invoke(call)
+    except Exception as ex:
+        logger.warning("强类型读取失败（%s: %s）", type(ex).__name__, ex, exc_info=True)
+        return None
 
 
 def _compat_fetch_cases(module) -> list[tuple[str, str, list]]:
@@ -146,7 +157,17 @@ def _sequence_tree_cases(module, cast=None) -> list[tuple[str, str, list]]:
     seq = _try(lambda: module.sequence)
     if seq is None:
         seq = _try(lambda: module.com_object.Sequence)
-    return _try(lambda: walk(seq)) or []
+    if seq is None:
+        logger.info("测试树：模块 %s 无 Sequence 接口", getattr(module, "name", "?"))
+        return []
+    try:
+        nodes = walk(seq)
+    except Exception as ex:
+        logger.warning("测试树遍历失败（%s: %s）", type(ex).__name__, ex, exc_info=True)
+        return []
+    if not nodes:
+        logger.info("测试树：模块 %s 的 Sequence 中未找到用例节点", getattr(module, "name", "?"))
+    return nodes
 
 
 def _flat_cases(module) -> list[tuple[str, str, list]]:
@@ -157,7 +178,7 @@ def _flat_cases(module) -> list[tuple[str, str, list]]:
     """
     if _try(lambda: module.sequence) is None:
         return []
-    cases = _try(lambda: module.get_all_test_cases()) or {}
+    cases = _try(lambda: module.get_all_test_cases(), what="读取 get_all_test_cases") or {}
     return [
         (str(name), str(_try(lambda c=case: c.title) or ""), [])
         for name, case in cases.items()
@@ -179,7 +200,9 @@ def _module_cases(module) -> list[tuple[str, str, list]]:
     for fetch in (_sequence_tree_cases, _compat_fetch_cases, _flat_cases):
         nodes = fetch(module)
         if nodes:
+            logger.info("模块 %s 用例来源：%s（%d 个节点）", getattr(module, "name", "?"), fetch.__name__, len(nodes))
             return nodes
+    logger.info("模块 %s：三种来源均未读取到用例", getattr(module, "name", "?"))
     return []
 
 
@@ -222,14 +245,14 @@ def _env_case_sets(env) -> list[CaseSet]:
 
     def add_items(items) -> None:
         """TestSetupItems：item() 官方包装出 TestModule / TestSetupFolder。"""
-        for wrapped in _try(lambda: items.item()) or []:
+        for wrapped in _try(lambda: items.item(), what="读取 env.items.item()") or []:
             if hasattr(wrapped, "get_all_test_cases"):
                 add_module(_try(lambda w=wrapped: w.name), wrapped)
             elif hasattr(wrapped, "items"):
                 add_items(wrapped.items)  # TestSetupFolder：递归其中的模块
 
     # 来源1：TestModules 集合（官方递归）
-    for name, module in (_try(lambda: env.get_all_test_modules()) or {}).items():
+    for name, module in (_try(lambda: env.get_all_test_modules(), what="读取 get_all_test_modules") or {}).items():
         add_module(str(name), module)
 
     # 来源2：测试环境的 Items（官方包装，逐项判型）
@@ -251,7 +274,10 @@ def _build_script(cfg_path: Path, app) -> Script:
         description="CANoe 测试工程",
         path=cfg_path,
     )
-    environments = _try(lambda: app.configuration.get_test_environments()) or {}
+    environments = _try(
+        lambda: app.configuration.get_test_environments(),
+        what="读取测试环境 get_test_environments",
+    ) or {}
     logger.info("CANoe 工程 %s：测试环境 %d 个", cfg_path.name, len(environments))
     seen: set[str] = set()
     for env in environments.values():
@@ -305,7 +331,7 @@ def _quit_canoe(canoe) -> None:
         return
     except Exception as ex:
         logger.warning("CANoe 退出失败，改为断开 COM 会话（%s: %s）", type(ex).__name__, ex)
-    _try(lambda: application.close())  # 退出失败：至少断开 COM 会话
+    _try(lambda: application.close(), what="断开 COM 会话 application.close")  # 退出失败：至少断开 COM 会话
 
 
 def create_canoe_session(py_canoe_log_dir: str = ""):
@@ -363,6 +389,8 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
                 logger.info("已附着到 CANoe，但目标工程未加载，改为打开工程")
             else:
                 logger.info("未发现已运行的 CANoe 应用，改为打开工程")
+        except NoTestDataError as ex:
+            logger.warning("附着的工程未读取到用例，改为打开工程重试：%s", ex)
         except (AttributeError, TypeError) as ex:
             logger.info("附着 CANoe 失败（%s: %s），改为打开工程", type(ex).__name__, ex)
         except Exception as ex:

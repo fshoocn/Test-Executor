@@ -29,6 +29,8 @@ from typing import Callable
 from models import ExecResult
 from services import app_log, paths
 
+logger = app_log.get_logger(__name__)
+
 Log = Callable[[str], None]
 
 LOG_TAG = "[CANOE]"
@@ -88,6 +90,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             log_dir=log_dir,
         )
     except Exception as ex:
+        logger.exception("CANoe 任务执行异常")
         message = f"执行异常: {type(ex).__name__}: {ex}"
         slog(f"!! {message}")
         return ExecResult(
@@ -218,6 +221,7 @@ def _set_env_vars(app, params, slog) -> None:
         try:
             app.set_environment_variable_value(p.name, p.value)
         except Exception as ex:
+            logger.exception("设置环境变量 %s 失败", p.name)
             slog(f"!! 设置环境变量 {p.name} 失败: {type(ex).__name__}: {ex}")
 
 
@@ -229,19 +233,22 @@ def _quit_canoe(app, slog: Log) -> None:
     except TypeError:
         pass  # 旧版 quit() 不接受 timeout，回退裸调用
     except Exception as ex:
+        logger.exception("quit(timeout) 失败")
         slog(f"（容错）quit 失败: {type(ex).__name__}: {ex}")
         return
     _safe_call(app.quit, slog=slog)
 
 
 def _safe_call(fn, *args, slog: Log | None = None) -> bool:
-    """容错调用 py_canoe API（失败记日志不中断），返回是否成功。"""
+    """容错调用 py_canoe API（失败记日志含堆栈且不中断），返回是否成功。"""
     try:
         fn(*args)
         return True
     except Exception as ex:
+        name = getattr(fn, "__name__", fn)
+        logger.exception("py_canoe 调用 %s 失败", name)
         if slog:
-            slog(f"（容错）{getattr(fn, '__name__', fn)} 失败: {type(ex).__name__}: {ex}")
+            slog(f"（容错）{name} 失败: {type(ex).__name__}: {ex}")
         return False
 
 

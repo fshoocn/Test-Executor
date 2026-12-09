@@ -13,7 +13,7 @@ import flet as ft
 import flet_shadcn_ui as shad
 
 from models import NotificationChannel
-from services import notifiers, notify_service, notify_store
+from services import app_log, notifiers, notify_service, notify_store
 from services.template_engine import TemplateError
 from views.ui_kit import (
     btn,
@@ -24,6 +24,8 @@ from views.ui_kit import (
     section_title,
     show_message,
 )
+
+logger = app_log.get_logger(__name__)
 
 CHANNEL_OPTIONS = [
     ft.dropdown.Option(key="feishu_webhook", text="飞书 Webhook 机器人"),
@@ -255,6 +257,7 @@ def NotifyView():
         except (TemplateError, notifiers.NotifyError) as ex:
             return False, str(ex)
         except Exception as ex:
+            logger.exception("测试发送通知异常")
             return False, f"{type(ex).__name__}: {ex}"
 
     async def on_test_send(e):
