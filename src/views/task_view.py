@@ -10,7 +10,7 @@ from pathlib import Path
 import flet as ft
 
 from models import CaseSet, ParamKind, ParamSource, Task, TaskParam
-from services import app_log, pytest_options, script_store, task_store
+from services import app_log, pytest_options, script_importers, script_store, task_store
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     PARAM_KIND_OPTIONS,
@@ -290,6 +290,12 @@ def _param_row(i, p: TaskParam, cb):
     )
 
 
+def _is_canoe_script(script_path: str) -> bool:
+    """脚本路径是否为 CANoe 工程（由 CANoe 导入器的扩展名判定）。"""
+    canoe = script_importers.find("canoe")
+    return canoe is not None and Path(script_path).suffix.lower().removeprefix(".") in canoe.extensions
+
+
 def _discover_row(draft, discovered, cb):
     """已发现的 pytest 选项：从下拉框选择后加入任务参数。"""
     added = {p.name for p in draft.params if p.source == ParamSource.OPTION}
@@ -454,7 +460,7 @@ def _task_form(
             ),
             case_box,
             section_title("执行参数（默认值；测试计划中可覆盖）"),
-            _discover_row(draft, discovered, cb),
+            *([] if _is_canoe_script(draft.script_path) else [_discover_row(draft, discovered, cb)]),
             *param_rows,
             btn("添加环境变量", cb["param_add"]),
             ft.Row(

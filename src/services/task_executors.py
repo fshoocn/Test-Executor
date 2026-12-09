@@ -92,6 +92,7 @@ class PytestExecutor:
             return ExecResult(ok=False, message=str(ex))
 
         env = python_runtime.subprocess_env(python)
+        env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")  # 与 pytest_options 一致：子进程输出按 UTF-8 解码
         for p in params:
             if p.source == ParamSource.ENV and p.name and p.value != "":
                 env[p.name] = p.value  # 计划内填写的环境变量注入执行进程
@@ -143,11 +144,11 @@ class PytestExecutor:
                     f_out.write(line + "\n")
         proc.wait()
 
-        total, passed, failed = self._parse_junit(xml_path)
+        total, passed, failed, skipped = self._parse_junit(xml_path)
         ok = proc.returncode == 0
         log(
             f"[PYTEST] ==== pytest 任务结束：{'通过' if ok else '失败'}"
-            f"（用例 通过{passed} / 失败{failed} / 共{total}）===="
+            f"（用例 通过{passed} / 失败{failed} / 跳过{skipped} / 共{total}）===="
         )
         return ExecResult(
             ok=ok,
@@ -193,18 +194,22 @@ class PytestExecutor:
         walk(script.cases, [])
         return mapping
 
-    def _parse_junit(self, xml_path: Path) -> tuple[int, int, int]:
-        """解析 JUnit XML，返回（总数, 通过数, 失败数）。"""
+    def _parse_junit(self, xml_path: Path) -> tuple[int, int, int, int]:
+        """解析 JUnit XML，返回（总数, 通过数, 失败数, 跳过数）。
+
+        失败 = failures + errors（setup 错误也计入）；跳过不计入通过。
+        """
         try:
             suite = ET.parse(xml_path).getroot()
             if suite.tag == "testsuites" and len(suite):
                 suite = suite[0]
             total = int(suite.get("tests", 0))
             failed = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
-            return total, total - failed, failed
+            skipped = int(suite.get("skipped", 0))
+            return total, total - failed - skipped, failed, skipped
         except (ET.ParseError, OSError, ValueError):
             logger.exception("解析 JUnit 报告失败，用例统计记为 0：%s", xml_path)
-            return 0, 0, 0
+            return 0, 0, 0, 0
 
 
 class CanoeExecutor:

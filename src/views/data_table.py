@@ -128,6 +128,11 @@ def collect_keys(rows: Iterable[TableRow], selectable_only: bool = True) -> set[
     return keys
 
 
+def select_visible(current: set[str], visible: set[str], value: bool) -> set[str]:
+    """表头全选只增删可见行，保留被过滤掉的已选 key。"""
+    return current | visible if value else current - visible
+
+
 def flatten_rows(
     rows: Iterable[TableRow], expanded: Iterable[str] = ()
 ) -> list[FlatRow]:
@@ -336,12 +341,12 @@ def DataTable(
 
     def on_header_check(e) -> None:
         # 全选框：未全选 → 全选；已全选 → 全不选（半选态点击同全选）
-        all_keys = collect_keys(rows)
-        on_check_all(not (all_keys and all_keys <= _cur_selected()))
+        visible = collect_keys(rows)
+        on_check_all(not (visible and visible <= _cur_selected()))
 
     def on_check_all(value: bool) -> None:
-        new = collect_keys(rows) if value else set()
-        _emit_selected(new)
+        visible = collect_keys(rows)
+        _emit_selected(select_visible(_cur_selected(), visible, value))
 
     def _emit_selected(new: set[str]) -> None:
         if on_select_change is not None:

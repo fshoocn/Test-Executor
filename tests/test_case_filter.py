@@ -1,6 +1,19 @@
 """用例筛选（子串/通配符/多维度组合）的测试。"""
 
-from views.task_view import CaseItem, _filter_cases, _match_filter, _match_set
+from views.task_view import (
+    CaseItem,
+    _filter_cases,
+    _is_canoe_script,
+    _match_filter,
+    _match_set,
+)
+
+
+def test_canoe_cfg_hides_discover_row():
+    assert _is_canoe_script("D:/proj/Sec_SecOC_all.cfg")
+    assert _is_canoe_script("D:/proj/Sec_SecOC_all.CFG")
+    assert not _is_canoe_script("D:/scripts/pytest_folder")
+    assert not _is_canoe_script("")
 
 ITEM = CaseItem(
     key="test_login.py/TestLogout/test_logout_ok",

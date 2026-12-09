@@ -10,8 +10,9 @@ authors = [
 dependencies = [
     "flet>=1.1.4",
     "flet-shadcn-ui>=1.1.4",
-    # CANoe 工程解析（py_canoe，依赖 Windows + Vector CANoe COM）
-    "py-canoe>=26.5.0",
+    # CANoe 工程解析（py_canoe，依赖 Windows + Vector CANoe COM）。
+    # 指向本地源码：打包机器需存在 E:\py-canoe
+    "py-canoe @ file:///E:/py-canoe",
     "typing-extensions>=4.12",
 ]
 

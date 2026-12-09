@@ -21,6 +21,7 @@ Passed=通过、其它=失败；勾选用例在结果中缺失只告警不算失
 from __future__ import annotations
 
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -63,12 +64,14 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
         return ExecResult(ok=False, message="勾选用例为空或无法从用例 key 解析出测试模块")
 
     log_dir = _canoe_log_dir(task)
-    app = create_canoe_session(log_dir)
     started = time.time()
     passed = failed = total = 0
     report_paths: list[str] = []
     fail_details: list[str] = []
+    app = None
     try:
+        _close_running_canoe(slog)
+        app = create_canoe_session(log_dir)
         for module_name, case_names in plan.items():
             res = _run_one_module(app, cfg, module_name, case_names, params, slog)
             passed += res.passed
@@ -100,12 +103,31 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             log_dir=log_dir,
         )
     finally:
-        # 参考脚本不清理；UI 工具会反复运行，需关闭会话并防止勾选写回 cfg
-        # py_canoe 的 CANoe 只有 quit() 没有 close()；且属性访问在 _safe_call
-        # 求值参数时就会抛 AttributeError，接不住，故不可写 _safe_call(app.close, ...)
-        _safe_call(app.set_configuration_modified, False, slog=slog)
-        _quit_canoe(app, slog)
+        # 任务结束必须完全放开 CANoe 控制器（退出 CANoe），否则后续 pytest 任务
+        # 的 Open 会因 COM 口被占用而失败；下个 CANoe 任务需要时再重新打开。
+        if app is not None:
+            # 参考脚本不清理；UI 工具会反复运行，需防止勾选写回 cfg
+            # py_canoe 的 CANoe 只有 quit() 没有 close()；且属性访问在 _safe_call
+            # 求值参数时就会抛 AttributeError，接不住，故不可写 _safe_call(app.close, ...)
+            _safe_call(app.set_configuration_modified, False, slog=slog)
+            _quit_canoe(app, slog)
         slog(f"CANoe 任务耗时 {time.time() - started:.1f}s")
+
+
+def _close_running_canoe(slog: Log) -> None:
+    """任务开始前获取 CANoe 控制权并关闭所有工程：附着到正在运行的 CANoe 后退出，释放 COM 口。
+
+    没有正在运行的 CANoe（attach 返回 False）时直接返回。附着失败的异常由 py_canoe 记录并返回 False。
+    """
+    from services.canoe_parser import create_canoe_session
+
+    probe = create_canoe_session()
+    if not probe.attach_to_active_application():
+        slog("未发现正在运行的 CANoe，无需关闭")
+        return
+    slog("发现正在运行的 CANoe，退出以关闭所有工程并释放 COM 口")
+    _quit_canoe(probe, slog)
+
 
 
 def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResult:
@@ -120,7 +142,9 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
     module_start = time.time()
     exec_args = f"module_name={module_name!r}, enable_test_cases={list(case_names)!r}"
     slog(f"调用 execute_test_module({exec_args})")
-    ret = app.execute_test_module(module_name, enable_test_cases=list(case_names))
+    ret = app.execute_test_module(
+        module_name, enable_test_cases=[_case_pattern(n) for n in case_names]
+    )
     module_elapsed = time.time() - module_start
     slog(f"execute_test_module 返回 {ret!r}，耗时 {module_elapsed:.1f}s")
 
@@ -179,6 +203,11 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
         message=message,
         report_path=report_path,
     )
+
+
+def _case_pattern(name: str) -> str:
+    """py_canoe 按 glob/正则匹配 enable_test_cases，用例名需转义后精确匹配（[ ] ( ) * 等字符会导致不命中）。"""
+    return f"(?:^{re.escape(name)}$)"
 
 
 def _plan_from_keys(keys, slog) -> dict[str, list[str]]:

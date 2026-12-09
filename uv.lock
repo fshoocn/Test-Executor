@@ -1474,13 +1474,39 @@ wheels = [
 [[package]]
 name = "py-canoe"
 version = "26.5.0"
-source = { registry = "https://pypi.org/simple" }
+source = { directory = "E:/py-canoe" }
 dependencies = [
     { name = "pywin32" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/82/da/fb74bbdb5654ed7a2c19b895e44b14633946508eb477b6273931d93ab4d6/py_canoe-26.5.0.tar.gz", hash = "sha256:ad1dfded90efcaba7ad456cd8718e71368a3d2d4436523ea6bb79b0760f7f681", size = 1562731, upload-time = "2026-11-27T15:33:55.964Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/fd/72953bafa5260cf259249a07c25b6cbb22df889b77aa5716131bd990768d/py_canoe-26.5.0-py3-none-any.whl", hash = "sha256:878a12abe045606465b0931c0fda88c0038c90fa7d9878c1f21b9d7c8d44fe11", size = 1108823, upload-time = "2026-11-27T15:33:54.839Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "canmatrix", extras = ["arxml", "ldf", "xls", "xlsx", "yaml"], marker = "extra == 'all'" },
+    { name = "canmatrix", extras = ["arxml", "ldf", "xls", "xlsx", "yaml"], marker = "extra == 'database'" },
+    { name = "lxml", marker = "extra == 'all'", specifier = ">=6.1.1" },
+    { name = "lxml", marker = "extra == 'database'", specifier = ">=6.1.1" },
+    { name = "pywin32" },
+    { name = "robotframework", marker = "extra == 'all'" },
+    { name = "robotframework", marker = "extra == 'robot'" },
+]
+provides-extras = ["robot", "database", "all"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mkdocs-exclude" },
+    { name = "mkdocs-include-markdown-plugin" },
+    { name = "mkdocs-jupyter" },
+    { name = "mkdocs-macros-plugin" },
+    { name = "mkdocs-material", specifier = "<10" },
+    { name = "mkdocs-puml" },
+    { name = "mkdocstrings-python" },
+    { name = "pytest" },
+    { name = "pytest-clarity" },
+    { name = "pytest-cov" },
+    { name = "pytest-html" },
+    { name = "pytest-sugar" },
+    { name = "pytest-watch" },
+    { name = "ruff" },
 ]
 
 [[package]]
@@ -2366,7 +2392,7 @@ dev = [
 requires-dist = [
     { name = "flet", specifier = ">=1.1.4" },
     { name = "flet-shadcn-ui", specifier = ">=1.1.4" },
-    { name = "py-canoe", specifier = ">=26.5.0" },
+    { name = "py-canoe", directory = "E:/py-canoe" },
     { name = "typing-extensions", specifier = ">=4.12" },
 ]
 

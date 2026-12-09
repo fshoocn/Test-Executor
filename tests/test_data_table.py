@@ -5,6 +5,7 @@ from views.data_table import (
     collect_keys,
     flatten_rows,
     group_keys,
+    select_visible,
     sort_rows,
     toggle_expand,
 )
@@ -65,6 +66,14 @@ def test_collect_keys_selectable_only():
     rows[0].children[0].selectable = False
     assert collect_keys(rows) == {"A", "a2", "B", "b1", "c1"}
     assert collect_keys(rows, selectable_only=False) == {"A", "a1", "a2", "B", "b1", "c1"}
+
+
+def test_select_visible_keeps_hidden_selections():
+    """表头全选/全不选只动可见行；被过滤掉的已选用例保持不变。"""
+    hidden_selected = {"h1"}
+    visible = {"a1", "a2"}
+    assert select_visible(hidden_selected, visible, True) == {"h1", "a1", "a2"}
+    assert select_visible({"h1", "a1", "x"}, visible, False) == {"h1", "x"}
 
 
 def test_toggle_expand_and_accordion():

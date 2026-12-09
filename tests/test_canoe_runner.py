@@ -48,12 +48,22 @@ class FakeApp:
         self.calls.append(("get_result", module_name))
         return self.results.get(module_name, {"test_cases": []})
 
+    attached = False
+
+    def attach_to_active_application(self):
+        self.calls.append(("attach",))
+        return self.attached
+
     def quit(self):
         self.calls.append(("quit",))
 
 
 def _task(keys):
     return Task(name="t1", script_path="D:/cfg/x.cfg", case_keys=set(keys))
+
+
+def _pats(*names):
+    return [canoe_runner._case_pattern(n) for n in names]
 
 
 def _result(cases, verdict_name="Passed", report_path=""):
@@ -101,8 +111,8 @@ def test_run_one_module_follows_reference_flow(monkeypatch):
     assert ("open", "D:/cfg/x.cfg", 30) in app.calls
     assert ("start_measurement", 30) in app.calls
     assert ("stop_measurement", 30) in app.calls
-    # 固定 enable：只把勾选用例传给 enable_test_cases；未勾选的 c2=NotAvailable 计跳过
-    assert ("execute", "Mod A", ["c1", "c3"]) in app.calls
+    # 固定 enable：只把勾选用例（精确匹配模式）传给 enable_test_cases；未勾选的 c2=NotAvailable 计跳过
+    assert ("execute", "Mod A", _pats("c1", "c3")) in app.calls
     assert res.ok and res.report_path == "R:/report.html" and res.passed == 2
 
 
@@ -180,11 +190,64 @@ def test_run_canoe_task_end_to_end(monkeypatch, tmp_path):
     assert res.log_dir == str(tmp_path)
     # 每模块一轮完整会话（模块按名字排序，顺序确定）
     executes = [c for c in app.calls if c[0] == "execute"]
-    assert executes == [("execute", "Mod A", ["c1"]), ("execute", "Mod B", ["c9"])]
+    assert executes == [("execute", "Mod A", _pats("c1")), ("execute", "Mod B", _pats("c9"))]
     # finally 清理：勾选不写回 cfg + quit（py_canoe 无 close，quit 即关闭）
     assert ("set_configuration_modified", False) in app.calls
     kinds = [c[0] for c in app.calls]
     assert kinds[-1] == "quit"
+
+
+def test_run_canoe_task_quits_running_canoe_before_start(monkeypatch, tmp_path):
+    """任务开始前附着到正在运行的 CANoe 并退出（关闭所有工程、释放 COM 口），再打开新会话。"""
+    monkeypatch.setattr(canoe_runner, "STOP_INTERVAL_S", 0)
+    monkeypatch.setattr("os.path.isfile", lambda p: True)
+    monkeypatch.setattr(canoe_runner, "_canoe_log_dir", lambda task: str(tmp_path))
+
+    app = FakeApp(results={"Mod A": _result([{"name": "c1", "verdict": 1}])})
+    app.attached = True
+    fake_mod = types.ModuleType("py_canoe")
+    fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
+    monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
+
+    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)
+
+    kinds = [c[0] for c in app.calls]
+    assert kinds[:2] == ["attach", "quit"]
+    assert kinds.index("quit") < kinds.index("open")
+    assert res.ok
+
+
+def test_run_canoe_task_quits_canoe_when_module_fails(monkeypatch, tmp_path):
+    """模块执行异常时仍在 finally 中退出 CANoe，避免后续 pytest 任务的 Open 因 COM 口被占用而失败。"""
+    monkeypatch.setattr(canoe_runner, "STOP_INTERVAL_S", 0)
+    monkeypatch.setattr("os.path.isfile", lambda p: True)
+    monkeypatch.setattr(canoe_runner, "_canoe_log_dir", lambda task: str(tmp_path))
+
+    app = FakeApp(results={})
+
+    def boom(module_name, enable_test_cases=None, **kw):
+        raise RuntimeError("selection failed")
+
+    app.execute_test_module = boom
+    fake_mod = types.ModuleType("py_canoe")
+    fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
+    monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
+
+    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)
+
+    assert not res.ok and "selection failed" in res.message
+    assert [c[0] for c in app.calls][-1] == "quit"
+
+
+def test_case_pattern_selects_only_its_own_case_despite_metacharacters():
+    """用例名含 [ ] ( ) * 等字符时，py_canoe 仍只启用该用例本身（不被当 glob/正则解释）。"""
+    from py_canoe.core.configuration import Configuration
+
+    names = ["TC[1]", "CAN_[FD]_x", "TC(a)", "Test*x", "TC_001", "TC_0011"]
+    for name in names:
+        pattern = canoe_runner._case_pattern(name)
+        matched = [n for n in names if Configuration._match_test_case_name(n, pattern)]
+        assert matched == [name]
 
 
 def test_run_canoe_task_all_skipped_fails(monkeypatch, tmp_path):
