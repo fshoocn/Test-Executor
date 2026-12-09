@@ -204,12 +204,12 @@ def _plan_from_keys(keys, slog) -> dict[str, list[str]]:
 
 
 def _set_env_vars(app, params, slog) -> None:
-    """start_measurement 之后、execute 之前设置计划环境变量。"""
-    from models import ParamKind
+    """start_measurement 之后、execute 之前设置计划环境变量（pytest 选项不适用于 CANoe，忽略）。"""
+    from models import ParamSource
 
     for p in params:
-        if p.kind == ParamKind.VARIABLE:
-            continue  # 执行时待填写，未提供则跳过
+        if p.source != ParamSource.ENV:
+            continue
         if not str(p.value).strip():
             slog(f"环境变量 {p.name} 值为空，跳过")
             continue

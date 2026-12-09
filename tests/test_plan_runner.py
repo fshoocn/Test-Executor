@@ -3,13 +3,14 @@
 from pathlib import Path
 
 from models import (
-    EnvParam,
     ExecResult,
     FailureAction,
     ParamKind,
+    ParamSource,
     PlanRun,
     RunStatus,
     Task,
+    TaskParam,
     TaskResult,
     TestPlan,
 )
@@ -144,6 +145,36 @@ def test_pytest_env_params_injected(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     task = Task(name="t", script_path=str(folder))
-    params = [EnvParam(name="SMOKE_FLAG", kind=ParamKind.VARIABLE, value="on")]
+    params = [TaskParam(name="SMOKE_FLAG", value="on")]
     res = plan_runner._execute_task(task, params, lambda l: None)
+    assert res.ok and res.passed == 1
+
+
+def test_pytest_options_passed_to_command_line(tmp_path, monkeypatch):
+    """pytest 选项：开关为 true 时追加 --name，键值非空时追加 --name=value，false 不传。"""
+    from services import paths
+
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
+    folder = tmp_path / "opt_scripts"
+    folder.mkdir()
+    (folder / "conftest.py").write_text(
+        "def pytest_addoption(parser):\n"
+        "    parser.addoption('--on', action='store_true', default=False)\n"
+        "    parser.addoption('--off', action='store_true', default=False)\n"
+        "    parser.addoption('--mode', default='slow')\n",
+        encoding="utf-8",
+    )
+    (folder / "test_opt.py").write_text(
+        "def test_opt(pytestconfig):\n"
+        "    assert pytestconfig.getoption('--on') is True\n"
+        "    assert pytestconfig.getoption('--off') is False\n"
+        "    assert pytestconfig.getoption('--mode') == 'fast'\n",
+        encoding="utf-8",
+    )
+    params = [
+        TaskParam(name="--on", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true"),
+        TaskParam(name="--off", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="false"),
+        TaskParam(name="--mode", source=ParamSource.OPTION, value="fast"),
+    ]
+    res = plan_runner._execute_task(Task(name="t", script_path=str(folder)), params, lambda l: None)
     assert res.ok and res.passed == 1

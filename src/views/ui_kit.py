@@ -2,11 +2,16 @@
 
 import flet as ft
 
-from models import ParamKind
+from models import ParamKind, ParamSource
 
-KIND_OPTIONS = [
-    ft.dropdown.Option(key=ParamKind.CONSTANT.value, text="常量"),
-    ft.dropdown.Option(key=ParamKind.VARIABLE.value, text="变量"),
+SOURCE_OPTIONS = [
+    ft.dropdown.Option(key=ParamSource.ENV.value, text="环境变量"),
+    ft.dropdown.Option(key=ParamSource.OPTION.value, text="pytest 选项"),
+]
+
+PARAM_KIND_OPTIONS = [
+    ft.dropdown.Option(key=ParamKind.VALUE.value, text="键值"),
+    ft.dropdown.Option(key=ParamKind.FLAG.value, text="开关"),
 ]
 
 # 必填项未填写时的统一错误提示

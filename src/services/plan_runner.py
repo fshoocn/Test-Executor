@@ -11,12 +11,12 @@ import time
 from datetime import datetime
 
 from models import (
-    EnvParam,
     ExecResult,
     FailureAction,
     PlanRun,
     RunStatus,
     Task,
+    TaskParam,
     TaskResult,
     TestPlan,
 )
@@ -62,7 +62,7 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task]) -> None:
             f"（失败处理：{'停止后续测试' if action == FailureAction.STOP else '继续后续测试'}）"
         )
 
-        params = plan_service.plan_params(plan, [task])
+        params = plan_service.task_run_params(plan, task)
         started = time.time()
         try:
             res = _execute_task(task, params, log)
@@ -107,7 +107,7 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task]) -> None:
 
 
 def _execute_task(
-    task: Task, params: list[EnvParam], log
+    task: Task, params: list[TaskParam], log
 ) -> ExecResult:
     """执行单个任务（按注册的执行器分派）。
 

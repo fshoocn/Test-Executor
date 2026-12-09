@@ -134,18 +134,19 @@ def test_result_counting_matches_reference_summary(monkeypatch):
 
 def test_run_one_module_env_vars_injected(monkeypatch):
     monkeypatch.setattr(canoe_runner, "STOP_INTERVAL_S", 0)
-    from models import EnvParam, ParamKind
+    from models import ParamKind, ParamSource, TaskParam
 
     app = FakeApp(results={"Mod A": _result([{"name": "c1", "verdict": 1}])})
     params = [
-        EnvParam(name="CONST_X", kind=ParamKind.CONSTANT, value="1"),
-        EnvParam(name="VAR_Y", kind=ParamKind.VARIABLE, value=""),
+        TaskParam(name="CONST_X", value="1"),
+        TaskParam(name="VAR_Y", value=""),
+        TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true"),
     ]
     res = canoe_runner._run_one_module(
         app, "D:/cfg/x.cfg", "Mod A", ["c1"], params, lambda l: None
     )
     assert ("env", "CONST_X", "1") in app.calls
-    assert not any(c[0] == "env" and c[1] == "VAR_Y" for c in app.calls)
+    assert not any(c[0] == "env" and c[1] in ("VAR_Y", "--nofarm") for c in app.calls)
     kinds = [c[0] for c in app.calls]
     assert kinds.index("start_measurement") < kinds.index("env") < kinds.index("execute")
     assert res.ok

@@ -5,9 +5,9 @@
 
 内置执行器：
 
-- :class:`PytestExecutor`：pytest 文件夹脚本（子进程 + JUnit 报告 + 输出日志留档）；
+- :class:`PytestExecutor`：pytest 文件夹脚本（子进程 + 环境变量/命令行选项 + JUnit 报告 + 输出日志留档）；
 - :class:`CanoeExecutor`：CANoe ``.cfg`` 工程（委托 services.canoe_runner，
-  执行流程对齐参考脚本 DA804_APP_UWB_NBU_Smoke_Test.py）。
+  执行流程对齐参考脚本 DA804_APP_UWB_NBU_Smoke_Test.py，仅使用环境变量参数）。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from models import CaseSet, EnvParam, ExecResult, Task
+from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam
 from services import paths
 
 
@@ -33,7 +33,7 @@ class TaskExecutor(Protocol):
         """判断本执行器是否支持该任务（按脚本路径/类型识别）。"""
         ...
 
-    def run(self, task: Task, params: list[EnvParam], log) -> ExecResult:
+    def run(self, task: Task, params: list[TaskParam], log) -> ExecResult:
         """执行任务，返回 ExecResult（成败/计数/说明 + 报告与日志产物路径）。"""
         ...
 
@@ -87,9 +87,10 @@ class PytestExecutor:
 
         env = dict(os.environ)
         for p in params:
-            if p.name and p.value != "":
+            if p.source == ParamSource.ENV and p.name and p.value != "":
                 env[p.name] = p.value  # 计划内填写的环境变量注入执行进程
                 log(f"[PYTEST] 注入环境变量 {p.name}={p.value!r}")
+        option_args = self._option_args(params, log)
 
         # 产物留档：junit 报告 + pytest 输出（data/task_artifacts 下，锚定代码目录）
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -107,6 +108,7 @@ class PytestExecutor:
             sys.executable,
             "-m",
             "pytest",
+            *option_args,
             *(node_ids or ["."]),
             f"--junitxml={xml_path}",
             "-q",
@@ -148,6 +150,23 @@ class PytestExecutor:
             report_path=str(xml_path),
             log_dir=str(art_dir),
         )
+
+    def _option_args(self, params, log) -> list[str]:
+        """pytest 选项参数：开关为 true 时追加 ``--name``，键值非空时追加 ``--name=value``。"""
+        args: list[str] = []
+        for p in params:
+            if p.source != ParamSource.OPTION or not p.name:
+                continue
+            if p.kind == ParamKind.FLAG:
+                if p.value.strip().lower() != "true":
+                    continue
+                args.append(p.name)
+            else:
+                if p.value == "":
+                    continue
+                args.append(f"{p.name}={p.value}")
+            log(f"[PYTEST] 追加选项 {args[-1]}")
+        return args
 
     def _node_id_map(self, folder: Path) -> dict[str, str]:
         """把脚本的用例 key（文件/类/用例名）映射为 pytest node id。"""

@@ -1,4 +1,4 @@
-"""任务实体类：任务关联一个脚本、筛选用例集合和环境变量参数。"""
+"""任务实体类：任务关联一个脚本、筛选用例集合和执行参数（默认值）。"""
 
 from __future__ import annotations
 
@@ -6,31 +6,65 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
-class ParamKind(str, Enum):
-    """环境变量参数的类型。"""
+class ParamSource(str, Enum):
+    """参数的来源（作用方式）。"""
 
-    CONSTANT = "constant"  # 常量：值固定
-    VARIABLE = "variable"  # 变量：下发测试计划时填写
+    ENV = "env"  # 环境变量：注入 pytest 进程的 os.environ
+    OPTION = "option"  # pytest 命令行选项：追加到 pytest 命令行
+
+
+class ParamKind(str, Enum):
+    """参数的形式。"""
+
+    VALUE = "value"  # 键值：--name=value（环境变量恒为键值）
+    FLAG = "flag"  # 开关：为 true 时追加 --name（仅 pytest 选项）
 
 
 @dataclass
-class EnvParam:
-    """环境变量参数：名字、类型（常量/变量）、值。"""
+class TaskParam:
+    """执行参数：来源（环境变量/pytest 选项）、形式（键值/开关）、名字、默认值。
+
+    - 开关的值为 ``"true"`` / ``"false"``；
+    - ``choices`` 为选项声明的可选值（来自 pytest --help 的 ``{A,B}``），为空则自由输入。
+    """
 
     name: str = ""
-    kind: ParamKind = ParamKind.CONSTANT
+    source: ParamSource = ParamSource.ENV
+    kind: ParamKind = ParamKind.VALUE
     value: str = ""
+    choices: list[str] = field(default_factory=list)
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """同名合并的键：来源 + 名字（环境变量与同名选项互不影响）。"""
+        return (self.source.value, self.name)
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "kind": self.kind.value, "value": self.value}
+        return {
+            "name": self.name,
+            "source": self.source.value,
+            "kind": self.kind.value,
+            "value": self.value,
+            "choices": list(self.choices),
+        }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "EnvParam":
+    def from_dict(cls, data: dict) -> "TaskParam":
         return cls(
             name=data.get("name", ""),
-            kind=ParamKind(data.get("kind", ParamKind.CONSTANT.value)),
+            source=_enum_or(ParamSource, data.get("source"), ParamSource.ENV),
+            kind=_enum_or(ParamKind, data.get("kind"), ParamKind.VALUE),
             value=data.get("value", ""),
+            choices=list(data.get("choices", [])),
         )
+
+
+def _enum_or(enum_cls, raw, default):
+    """解析枚举值；缺失或非法（如旧版本存档）时回退默认值。"""
+    try:
+        return enum_cls(raw)
+    except ValueError:
+        return default
 
 
 @dataclass
@@ -42,7 +76,7 @@ class Task:
     script_name: str = ""  # 关联脚本的名字（冗余保存，脚本删除后仍可识别）
     script_path: str = ""  # 关联脚本的路径（在 script_store 中定位脚本）
     case_keys: list[str] = field(default_factory=list)  # 筛选的用例（"文件/类/用例名"）
-    params: list[EnvParam] = field(default_factory=list)
+    params: list[TaskParam] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -62,5 +96,5 @@ class Task:
             script_name=data.get("script_name", ""),
             script_path=data.get("script_path", ""),
             case_keys=list(data.get("case_keys", [])),
-            params=[EnvParam.from_dict(p) for p in data.get("params", [])],
+            params=[TaskParam.from_dict(p) for p in data.get("params", [])],
         )

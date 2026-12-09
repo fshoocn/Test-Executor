@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from models import EnvParam, FailureAction, ParamKind, Task, TestPlan
+from models import FailureAction, ParamKind, ParamSource, Task, TaskParam, TestPlan
 from services import plan_service, plan_store
 from services.json_store import JsonListStore
 
@@ -14,8 +14,8 @@ def _sample_plan() -> TestPlan:
         task_names=["登录测试", "支付测试"],
         notify_channels=["飞书告警群"],
         params=[
-            EnvParam(name="BASE_URL", kind=ParamKind.VARIABLE, value="http://127.0.0.1"),
-            EnvParam(name="THREADS", kind=ParamKind.CONSTANT, value="4"),
+            TaskParam(name="BASE_URL", value="http://127.0.0.1"),
+            TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true"),
         ],
         task_failure={"登录测试": FailureAction.CONTINUE},
     )
@@ -74,20 +74,20 @@ def test_plan_store_persists_across_reload(tmp_path, monkeypatch):
     assert plan_store.get_plans() == []
 
 
-def test_same_var_name_filled_once_and_shared():
-    """同一计划内多个任务的同名变量合并为一条：只填一次，所有任务共享。"""
+def test_same_param_filled_once_and_shared():
+    """同一计划内多个任务的同名参数合并为一条：只填一次，所有任务共享。"""
     t1 = Task(
         name="登录测试",
         params=[
-            EnvParam(name="BASE_URL", kind=ParamKind.VARIABLE),
-            EnvParam(name="USER", kind=ParamKind.CONSTANT, value="admin"),
+            TaskParam(name="BASE_URL"),
+            TaskParam(name="USER", value="admin"),
         ],
     )
     t2 = Task(
         name="支付测试",
         params=[
-            EnvParam(name="BASE_URL", kind=ParamKind.VARIABLE),
-            EnvParam(name="ORDER", kind=ParamKind.VARIABLE),
+            TaskParam(name="BASE_URL"),
+            TaskParam(name="ORDER"),
         ],
     )
     plan = TestPlan(name="P", task_names=["登录测试", "支付测试"])
@@ -96,33 +96,87 @@ def test_same_var_name_filled_once_and_shared():
     assert names.count("BASE_URL") == 1  # 同名只一条
     assert names == ["BASE_URL", "USER", "ORDER"]
 
-    # 计划内填写一次的值，对该名字的变量全局生效（两个任务共享同一值）
-    plan.params = [EnvParam(name="BASE_URL", kind=ParamKind.VARIABLE, value="http://x")]
+    # 计划内填写的值覆盖任务默认值，对两个任务共享同一值
+    plan.params = [TaskParam(name="BASE_URL", value="http://x")]
     shared = [p for p in plan_service.plan_params(plan, [t1, t2]) if p.name == "BASE_URL"]
     assert len(shared) == 1
     assert shared[0].value == "http://x"
 
 
 def test_plan_only_includes_task_params():
-    """计划的环境变量只来自任务：手工/未命名参数不纳入。"""
+    """计划的参数只来自任务：手工/未命名参数不纳入。"""
     plan = TestPlan(
         task_names=[],
         params=[
-            EnvParam(name="NEW", kind=ParamKind.CONSTANT, value="v"),
-            EnvParam(kind=ParamKind.VARIABLE),
+            TaskParam(name="NEW", value="v"),
+            TaskParam(),
         ],
     )
     assert plan_service.plan_params(plan, []) == []
 
 
-def test_param_kind_comes_from_task():
-    """类型由任务定义，计划只覆盖填写的值。"""
-    task = Task(name="T", params=[EnvParam(name="MODE", kind=ParamKind.CONSTANT, value="old")])
+def test_plan_value_overrides_task_default_and_keeps_kind():
+    """形式（键值/开关）由任务定义，计划只覆盖填写的值。"""
+    task = Task(
+        name="T",
+        params=[
+            TaskParam(name="MODE", value="old"),
+            TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="false"),
+        ],
+    )
     plan = TestPlan(
         task_names=["T"],
-        params=[EnvParam(name="MODE", kind=ParamKind.VARIABLE, value="new")],
+        params=[
+            TaskParam(name="MODE", value="new"),
+            TaskParam(name="--nofarm", source=ParamSource.OPTION, value="true"),
+        ],
     )
-    merged = plan_service.plan_params(plan, [task])
-    assert len(merged) == 1
-    assert merged[0].kind == ParamKind.CONSTANT  # 类型跟随任务
-    assert merged[0].value == "new"  # 值来自计划内填写
+    merged = {p.name: p for p in plan_service.plan_params(plan, [task])}
+    assert merged["MODE"].value == "new"  # 值来自计划
+    assert merged["--nofarm"].kind == ParamKind.FLAG  # 形式跟随任务
+    assert merged["--nofarm"].value == "true"
+
+
+def test_env_and_option_with_same_name_do_not_merge():
+    """环境变量与 pytest 选项即使同名也是两条参数。"""
+    task = Task(
+        name="T",
+        params=[
+            TaskParam(name="X", value="env"),
+            TaskParam(name="X", source=ParamSource.OPTION, value="opt"),
+        ],
+    )
+    merged = plan_service.plan_params(TestPlan(task_names=["T"]), [task])
+    assert [(p.source, p.value) for p in merged] == [
+        (ParamSource.ENV, "env"),
+        (ParamSource.OPTION, "opt"),
+    ]
+
+
+def test_task_run_params_precedence():
+    """单任务覆盖 > 计划批量值 > 任务默认值；留空覆盖视为沿用批量值。"""
+    a = Task(
+        name="A",
+        params=[
+            TaskParam(name="BASE_URL", value="http://default"),
+            TaskParam(name="--mode", source=ParamSource.OPTION, value="slow"),
+        ],
+    )
+    b = Task(name="B", params=[TaskParam(name="BASE_URL", value="http://default")])
+    plan = TestPlan(
+        name="P",
+        task_names=["A", "B"],
+        params=[TaskParam(name="BASE_URL", value="http://batch")],
+        overrides={"A": {"env:BASE_URL": "http://a"}},
+    )
+    run_a = {p.name: p.value for p in plan_service.task_run_params(plan, a)}
+    run_b = {p.name: p.value for p in plan_service.task_run_params(plan, b)}
+    assert run_a == {"BASE_URL": "http://a", "--mode": "slow"}
+    assert run_b == {"BASE_URL": "http://batch"}  # B 没有覆盖，沿用批量值
+
+    plan.overrides = {"A": {"env:BASE_URL": ""}}  # 留空 = 沿用批量值
+    assert plan_service.task_run_params(plan, a)[0].value == "http://batch"
+
+    # 覆盖随计划往返序列化保留
+    plan.overrides = {"A": {"env:BASE_URL": "http://a"}}
+    assert TestPlan.from_dict(plan.to_dict()) == plan

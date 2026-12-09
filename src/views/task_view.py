@@ -1,25 +1,46 @@
 """任务页面：任务的新增、删除、修改、查询；新增/编辑时可关联一个脚本、
-批量筛选用例、配置环境变量参数（常量/变量）。"""
+批量筛选用例，并配置执行参数的默认值（环境变量，或 pytest 选项/开关）。
+pytest 选项可从脚本目录的 ``pytest --help`` 自动发现。"""
 
+import asyncio
 import fnmatch
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import flet as ft
 
-from models import CaseSet, EnvParam, ParamKind, Task
-from services import script_store, task_store
+from models import CaseSet, ParamKind, ParamSource, Task, TaskParam
+from services import pytest_options, script_store, task_store
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
-    KIND_OPTIONS,
+    PARAM_KIND_OPTIONS,
+    SOURCE_OPTIONS,
     btn,
     confirm_dialog,
     empty_hint,
     page_title,
     required_error,
     section_title,
+    show_message,
 )
 
-_KIND_LABELS = {ParamKind.CONSTANT: "常量", ParamKind.VARIABLE: "变量"}
+_SOURCE_LABELS = {ParamSource.ENV: "环境变量", ParamSource.OPTION: "pytest 选项"}
+
+
+def _normalized(p: TaskParam) -> TaskParam:
+    """按来源/形式规整默认值：开关只保留 true/false，键值不保留开关值。"""
+    is_flag = p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG
+    if is_flag:
+        return replace(p, value="true" if p.value.strip().lower() == "true" else "false")
+    if p.value.strip().lower() in ("true", "false"):
+        return replace(p, value="")
+    return p
+
+
+def _param_summary(p: TaskParam) -> str:
+    if p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG:
+        return f"{p.name}[{_SOURCE_LABELS[p.source]}·开关]"
+    return f"{p.name}[{_SOURCE_LABELS[p.source]}]"
 
 # 用例表格列宽（逻辑像素）：为各列最小宽；文本列 fill 自适应拉宽、无上限
 _CASE_COL_NAME_WIDTH = 220
@@ -193,54 +214,115 @@ def _find_script_index(scripts, task: Task) -> int | None:
     return None
 
 
+def _param_row(i, p: TaskParam, cb):
+    """单个执行参数（默认值）的编辑行。"""
+    is_option = p.source == ParamSource.OPTION
+    is_flag = is_option and p.kind == ParamKind.FLAG
+    controls: list[ft.Control] = [
+        ft.Dropdown(
+            label="来源",
+            value=p.source.value,
+            options=SOURCE_OPTIONS,
+            width=140,
+            on_select=lambda e, i=i: cb["param_source"](i, e),
+        ),
+        ft.TextField(
+            label="名称",
+            value=p.name,
+            expand=True,
+            hint_text="--option-name" if is_option else "ENV_NAME",
+            on_change=lambda e, i=i: cb["param_change"](i, "name", e),
+        ),
+    ]
+    if is_option:
+        controls.append(
+            ft.Dropdown(
+                label="形式",
+                value=p.kind.value,
+                options=PARAM_KIND_OPTIONS,
+                width=110,
+                on_select=lambda e, i=i: cb["param_kind"](i, e),
+            )
+        )
+    if is_flag:
+        controls.append(
+            ft.Checkbox(
+                label="默认勾选",
+                value=p.value.strip().lower() == "true",
+                on_change=lambda e, i=i: cb["param_flag"](i, e),
+            )
+        )
+    elif p.choices:
+        controls.append(
+            ft.Dropdown(
+                label="默认值",
+                value=p.value if p.value in p.choices else None,
+                options=[ft.dropdown.Option(key=c, text=c) for c in p.choices],
+                expand=True,
+                on_select=lambda e, i=i: cb["param_change_dropdown"](i, e),
+            )
+        )
+    else:
+        controls.append(
+            ft.TextField(
+                label="默认值",
+                value=p.value,
+                expand=True,
+                hint_text="计划中可覆盖",
+                on_change=lambda e, i=i: cb["param_change"](i, "value", e),
+            )
+        )
+    controls.append(
+        ft.Container(
+            content=ft.Icon(ft.Icons.DELETE_OUTLINE, size=18, color=ft.Colors.RED),
+            padding=6,
+            border_radius=6,
+            ink=True,
+            on_click=lambda e, i=i: cb["param_remove"](i),
+        )
+    )
+    return ft.Row(
+        controls,
+        spacing=10,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+
+def _discover_row(draft, discovered, cb):
+    """已发现的 pytest 选项：从下拉框选择后加入任务参数。"""
+    added = {p.name for p in draft.params if p.source == ParamSource.OPTION}
+    options = [
+        ft.dropdown.Option(
+            key=o.name,
+            text=f"{o.name}  {o.help}".strip()[:80],
+        )
+        for o in discovered
+        if o.name not in added
+    ]
+    return ft.Row(
+        [
+            btn("发现选项", cb["discover"], primary=True),
+            ft.Dropdown(
+                label="从已发现的 pytest 选项添加",
+                options=options,
+                hint_text="先点击“发现选项”（读取脚本目录 pytest --help）" if not discovered else None,
+                expand=True,
+                on_select=cb["option_add"],
+            ),
+        ],
+        spacing=10,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+
 def _task_form(
     title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets,
-    show_errors, cb,
+    discovered, show_errors, cb,
 ):
     """新增/编辑任务的表单。"""
     script_index = _find_script_index(scripts, draft)
 
-    param_rows = []
-    for i, p in enumerate(draft.params):
-        is_var = p.kind == ParamKind.VARIABLE
-        param_rows.append(
-            ft.Row(
-                [
-                    ft.TextField(
-                        label="参数名",
-                        value=p.name,
-                        expand=True,
-                        on_change=lambda e, i=i: cb["param_change"](i, "name", e),
-                    ),
-                    ft.Dropdown(
-                        label="类型",
-                        value=p.kind.value,
-                        options=KIND_OPTIONS,
-                        width=120,
-                        on_select=lambda e, i=i: cb["param_kind"](i, e),
-                    ),
-                    ft.TextField(
-                        label="值",
-                        value="" if is_var else p.value,
-                        expand=True,
-                        disabled=is_var,
-                        hint_text="下发测试计划时填写" if is_var else "",
-                        on_change=lambda e, i=i: cb["param_change"](i, "value", e),
-                    ),
-                    ft.Container(
-                        content=ft.Icon(
-                            ft.Icons.DELETE_OUTLINE, size=18, color=ft.Colors.RED
-                        ),
-                        padding=6,
-                        border_radius=6,
-                        ink=True,
-                        on_click=lambda e, i=i: cb["param_remove"](i),
-                    ),
-                ],
-                spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-        )
+    param_rows = [_param_row(i, p, cb) for i, p in enumerate(draft.params)]
 
     # 用例选择/展示：DataTable（复选框多选、文本列自适应、溢出横向滚动）
     if visible_items:
@@ -369,9 +451,10 @@ def _task_form(
                 color=ft.Colors.GREY,
             ),
             case_box,
-            section_title("环境变量参数"),
+            section_title("执行参数（默认值；测试计划中可覆盖）"),
+            _discover_row(draft, discovered, cb),
             *param_rows,
-            btn("添加参数", cb["param_add"]),
+            btn("添加环境变量", cb["param_add"]),
             ft.Row(
                 [
                     btn("保存", cb["save"], primary=True),
@@ -396,6 +479,7 @@ def TaskView():
     draft, set_draft = ft.use_state(None)
     draft_index, set_draft_index = ft.use_state(None)
     show_errors, set_show_errors = ft.use_state(False)
+    discovered, set_discovered = ft.use_state([])  # 脚本目录 pytest --help 发现的选项
 
     scripts = script_store.get_scripts()
 
@@ -421,6 +505,7 @@ def TaskView():
         set_tag_filter("")
         set_draft_index(None)
         set_show_errors(False)
+        set_discovered([])
         set_draft(Task())
 
     def start_edit(index):
@@ -431,11 +516,12 @@ def TaskView():
         set_tag_filter("")
         set_draft_index(index)
         set_show_errors(False)
+        set_discovered([])
         set_draft(
             replace(
                 task,
                 case_keys=list(task.case_keys),
-                params=[replace(p) for p in task.params],
+                params=[replace(p, choices=list(p.choices)) for p in task.params],
             )
         )
 
@@ -483,6 +569,7 @@ def TaskView():
         set_set_filter("")
         set_desc_query("")
         set_tag_filter("")
+        set_discovered([])  # 脚本变化后，已发现的选项需重新发现
         set_draft(
             replace(
                 draft,
@@ -523,16 +610,61 @@ def TaskView():
         params[index] = replace(params[index], **{field: e.control.value or ""})
         set_draft(replace(draft, params=params))
 
+    def on_param_change_dropdown(index, e):
+        params = list(draft.params)
+        params[index] = replace(params[index], value=e.control.value or "")
+        set_draft(replace(draft, params=params))
+
+    def on_param_flag(index, e):
+        params = list(draft.params)
+        params[index] = replace(params[index], value="true" if e.control.value else "false")
+        set_draft(replace(draft, params=params))
+
+    def on_param_source(index, e):
+        params = list(draft.params)
+        source = ParamSource(e.control.value)
+        kind = params[index].kind if source == ParamSource.OPTION else ParamKind.VALUE
+        params[index] = _normalized(replace(params[index], source=source, kind=kind))
+        set_draft(replace(draft, params=params))
+
     def on_param_kind(index, e):
         params = list(draft.params)
-        params[index] = replace(params[index], kind=ParamKind(e.control.value))
+        params[index] = _normalized(replace(params[index], kind=ParamKind(e.control.value)))
         set_draft(replace(draft, params=params))
 
     def on_param_add(e):
-        set_draft(replace(draft, params=[*draft.params, EnvParam()]))
+        set_draft(replace(draft, params=[*draft.params, TaskParam()]))
 
     def on_param_remove(index):
         set_draft(replace(draft, params=draft.params[:index] + draft.params[index + 1:]))
+
+    async def on_discover(e):
+        folder = draft.script_path or ""
+        if not folder or not Path(folder).is_dir():
+            show_message("请先选择 pytest 脚本（脚本文件夹）再发现选项。", title="无法发现")
+            return
+        try:
+            found = await asyncio.to_thread(pytest_options.discover, folder)
+        except Exception as ex:
+            show_message(f"发现选项失败：\n{ex}", title="发现失败")
+            return
+        set_discovered(found)
+        if not found:
+            show_message("脚本目录的 pytest --help 中未找到自定义选项（conftest.py 无 pytest_addoption）。", title="未发现选项")
+
+    def on_option_add(e):
+        option = next((o for o in discovered if o.name == e.control.value), None)
+        if option is None:
+            return
+        is_flag = option.kind == ParamKind.FLAG
+        new_param = TaskParam(
+            name=option.name,
+            source=ParamSource.OPTION,
+            kind=option.kind,
+            value="false" if is_flag else "",
+            choices=list(option.choices),
+        )
+        set_draft(replace(draft, params=[*draft.params, new_param]))
 
     cb = {
         "field": on_field,
@@ -544,9 +676,14 @@ def TaskView():
         "desc_search": on_desc_search,
         "tag_filter": on_tag_filter,
         "param_change": on_param_change,
+        "param_change_dropdown": on_param_change_dropdown,
+        "param_flag": on_param_flag,
+        "param_source": on_param_source,
         "param_kind": on_param_kind,
         "param_add": on_param_add,
         "param_remove": on_param_remove,
+        "discover": on_discover,
+        "option_add": on_option_add,
         "save": on_save,
         "cancel": on_cancel,
     }
@@ -586,6 +723,7 @@ def TaskView():
                 },
                 all_tags,
                 all_sets,
+                discovered,
                 show_errors,
                 cb,
             )
@@ -628,9 +766,7 @@ def TaskView():
                             "desc": t.description,
                             "script": t.script_name or "-",
                             "count": str(len(t.case_keys)),
-                            "params": ", ".join(
-                                f"{p.name}[{_KIND_LABELS[p.kind]}]" for p in t.params
-                            ),
+                            "params": ", ".join(_param_summary(p) for p in t.params),
                         },
                         data=i,
                     )

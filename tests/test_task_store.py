@@ -1,6 +1,6 @@
 """任务实体序列化与持久化的测试。"""
 
-from models import EnvParam, ParamKind, Task
+from models import ParamKind, ParamSource, Task, TaskParam
 from services import task_store
 from services.json_store import JsonListStore
 
@@ -13,8 +13,14 @@ def _sample_task() -> Task:
         script_path="tests/smoke",
         case_keys=["test_a.py/test_one", "test_a.py/TestCls/test_two"],
         params=[
-            EnvParam(name="BASE_URL", kind=ParamKind.CONSTANT, value="http://127.0.0.1"),
-            EnvParam(name="USER_NAME", kind=ParamKind.VARIABLE),
+            TaskParam(name="BASE_URL", value="http://127.0.0.1"),
+            TaskParam(
+                name="--car-model",
+                source=ParamSource.OPTION,
+                value="N801AM",
+                choices=["N801A", "N801AM"],
+            ),
+            TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true"),
         ],
     )
 
@@ -22,6 +28,13 @@ def _sample_task() -> Task:
 def test_task_round_trip():
     task = _sample_task()
     assert Task.from_dict(task.to_dict()) == task
+
+
+def test_legacy_param_kind_falls_back_to_default():
+    """旧版存档的 constant/variable 形式不再识别，回退为键值环境变量（不抛异常）。"""
+    param = TaskParam.from_dict({"name": "A", "kind": "variable", "value": "1"})
+    assert param.source == ParamSource.ENV
+    assert param.kind == ParamKind.VALUE
 
 
 def test_task_store_persists_across_reload(tmp_path, monkeypatch):
