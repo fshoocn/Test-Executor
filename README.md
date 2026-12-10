@@ -18,6 +18,29 @@ uv run flet run --web -r
 
 For more details on running the app, refer to the [Getting Started Guide](https://flet.dev/docs/).
 
+## Rig setup (CANoe)
+
+CANoe tasks need a Windows rig with Vector CANoe installed.
+
+### Packaged app (recommended)
+
+```bash
+flet build windows -v --python-version 3.14
+```
+
+The build leaves a self-contained folder in `build\windows`. It bundles its own Python runtime and dependencies (including pywin32 and the vendored py-canoe), so rigs need no Python or uv installation. `--python-version` fixes the bundled runtime instead of relying on Flet's default. Copy the whole folder to each rig.
+
+### Run from source
+
+Requires uv. Any Python `>=3.10` works, so rigs do not need a specific version:
+
+```bash
+uv sync --locked
+uv run python scripts/canoe_selfcheck.py
+```
+
+The self-check verifies Python, pywin32, the bundled py-canoe (`src/_vendor/py_canoe`) and the CANoe COM registration.
+
 ## Build the app
 
 ### Android
