@@ -10,9 +10,8 @@ authors = [
 dependencies = [
     "flet>=1.1.4",
     "flet-shadcn-ui>=1.1.4",
-    # CANoe 工程解析（py_canoe，依赖 Windows + Vector CANoe COM）。
-    # 指向本地源码：打包机器需存在 E:\py-canoe
-    "py-canoe @ file:///E:/py-canoe",
+    # py-canoe 已内置于 src/_vendor/py_canoe（来源 E:\py-canoe，MIT），依赖的 pywin32 在此直接声明。
+    "pywin32>=312; sys_platform == 'win32'",
     "typing-extensions>=4.12",
 ]
 
