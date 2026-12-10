@@ -229,8 +229,8 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
     try:
         canoe = create_canoe_session()
     except ImportError as ex:
-        logger.error("缺少 py_canoe 库：%s", ex)
-        raise RuntimeError("缺少 py_canoe 库，请先执行：pip install py-canoe") from ex
+        logger.error("加载 py_canoe 失败：%s", ex)
+        raise RuntimeError("加载 py_canoe 失败（依赖 pywin32），请在本机执行 uv sync --locked 或 pip install pywin32") from ex
 
     try:
         if _attach_loaded_configuration(canoe, cfg_path):
