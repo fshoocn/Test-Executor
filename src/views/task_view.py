@@ -396,7 +396,7 @@ def _task_form(
                         label="执行超时（秒）",
                         value=timeout_text,
                         width=180,
-                        hint_text="留空=默认 3600，0=不限制",
+                        hint_text="留空=不限制，可填秒数限时",
                         on_change=lambda e: cb["timeout_change"](e),
                     ),
                 ],
@@ -552,7 +552,7 @@ def TaskView():
         if not draft.name.strip() or not draft.script_path.strip():
             set_show_errors(True)  # 必填项未填写：显示错误提示
             return
-        # 执行超时：留空=默认值，0=不限制，必须为非负整数
+        # 执行超时：留空=不限制，填秒数则限时，必须为非负整数
         raw_timeout = (timeout_text or "").strip()
         if raw_timeout == "":
             timeout_s = None

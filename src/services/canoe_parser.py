@@ -26,6 +26,7 @@ logger = app_log.get_logger(__name__)
 OPEN_TIMEOUT_S = 60  # 冷启动 CANoe + 大型工程加载的上限
 OPEN_GRACE_S = 15  # open 返回假值后的短加载宽限
 QUIT_TIMEOUT_S = 30  # quit 等待上限（统一超时；原 runner/parser 两处不一致，已合并为一处）
+EXIT_WAIT_S = 30  # quit 后等待 CANoe 进程真正退出的上限
 
 # _attach_loaded_configuration 的探测结果
 ATTACH_LOADED = "loaded"  # 已附着且目标工程已加载（可只读读取）
@@ -167,6 +168,10 @@ def quit_canoe(canoe, slog=None) -> None:
     不会关闭工程，CANoe 进程会一直占用 COM 口，所以必须 ``quit()``。
     旧版 py_canoe 的 ``quit()`` 不接受 timeout 参数，回退裸调用；
     退出失败时至少断开 COM 会话。
+
+    quit 的 COM 调用返回≠进程退出：CANoe 进程可能滞后数秒才真正退出，
+    这期间下一个任务（如 pytest 自带的 CANoe）Open 会报 com_error。
+    因此退出后继续 :func:`wait_canoe_exit` 等进程真正退出再返回。
     """
     application = getattr(canoe, "application", None)
     try:
@@ -174,12 +179,40 @@ def quit_canoe(canoe, slog=None) -> None:
             canoe.quit(timeout=QUIT_TIMEOUT_S)
         except TypeError:
             canoe.quit()  # 旧版 quit() 不接受 timeout 参数
-        return
     except Exception as ex:
         logger.warning("CANoe 退出失败，改为断开 COM 会话（%s: %s）", type(ex).__name__, ex, exc_info=True)
         if slog:
             slog(f"（容错）quit 失败，改为断开 COM 会话: {type(ex).__name__}: {ex}")
-    _try(lambda: application.close(), what="断开 COM 会话 application.close")  # 退出失败：至少断开 COM 会话
+        _try(lambda: application.close(), what="断开 COM 会话 application.close")  # 退出失败：至少断开 COM 会话
+    _wait_and_report(slog)
+
+
+def _wait_and_report(slog=None) -> None:
+    """等待 CANoe 进程真正退出并记录结果（quit 成功/失败路径都要等）。"""
+    if wait_canoe_exit():
+        logger.info("CANoe 进程已退出，COM 控制权已释放")
+        return
+    logger.warning("CANoe 进程未在 %s 秒内退出，后续 CANoe 控制可能受影响", EXIT_WAIT_S)
+    if slog:
+        slog(f"!! CANoe 进程未在 {EXIT_WAIT_S} 秒内退出，后续任务的 CANoe 控制可能受影响")
+
+
+def wait_canoe_exit(timeout: float | None = None) -> bool:
+    """等待 CANoe 进程真正退出（COM 控制权/许可证完全释放）。
+
+    ``quit()`` 成功只代表 COM Quit 调用完成，CANoe 进程仍可能滞后
+    几秒才退出；不等进程消失就交棒给下一个任务（如 pytest 自带的
+    CANoe 去 Open 配置）会因 COM 冲突报错。返回是否确认已退出。
+    """
+    if timeout is None:
+        timeout = EXIT_WAIT_S  # 运行时取值（便于测试覆盖）
+    deadline = time.monotonic() + timeout
+    while True:
+        if not _canoe_process_running():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
 
 
 def detach_canoe(canoe) -> None:

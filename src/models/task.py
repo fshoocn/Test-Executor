@@ -67,16 +67,12 @@ def _enum_or(enum_cls, raw, default):
         return default
 
 
-DEFAULT_TIMEOUT_S = 3600
-"""任务默认执行超时（秒）：超时后强制终止，避免用例挂起卡住整个计划。"""
-
-
 @dataclass
 class Task:
     """任务：名字、描述、关联的一个脚本、筛选用例、环境变量参数。
 
-    ``timeout_s`` 为执行超时（秒）：``None`` 表示使用默认值
-    （:data:`DEFAULT_TIMEOUT_S`），``0`` 表示不限制。
+    ``timeout_s`` 为执行超时（秒）：``None`` 或 ``0`` 都表示**不限制**，
+    正整数为限时秒数。
     """
 
     name: str = ""
@@ -85,12 +81,12 @@ class Task:
     script_path: str = ""  # 关联脚本的路径（在 script_store 中定位脚本）
     case_keys: list[str] = field(default_factory=list)  # 筛选的用例（"文件/类/用例名"）
     params: list[TaskParam] = field(default_factory=list)
-    timeout_s: int | None = None  # 执行超时（秒）；None=默认值，0=不限制
+    timeout_s: int | None = None  # 执行超时（秒）；None/0=不限制
 
     @property
     def effective_timeout_s(self) -> int:
-        """实际生效的超时秒数（``0`` 表示不限制）。"""
-        return DEFAULT_TIMEOUT_S if self.timeout_s is None else self.timeout_s
+        """实际生效的超时秒数（``0`` 表示不限制；留空即不限制）。"""
+        return self.timeout_s or 0
 
     def to_dict(self) -> dict:
         return {

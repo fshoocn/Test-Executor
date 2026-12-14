@@ -19,8 +19,9 @@ from services import canoe_parser, canoe_runner
 
 @pytest.fixture(autouse=True)
 def _canoe_not_running(monkeypatch):
-    """默认桩掉“CANoe 是否在运行”探测：测试不得依赖台架真实状态。"""
+    """默认桩掉“CANoe 是否在运行”探测与进程扫描：测试不得依赖台架真实状态。"""
     monkeypatch.setattr(canoe_parser, "_canoe_running", lambda: False)
+    monkeypatch.setattr(canoe_parser, "_canoe_process_running", lambda: False)
     yield
 
 

@@ -16,7 +16,14 @@ from models import (
     TaskResult,
     TestPlan,
 )
-from services import plan_runner, run_control, run_store
+from services import plan_runner, run_control, run_store, task_executors
+
+
+@pytest.fixture(autouse=True)
+def _direct_exec(monkeypatch):
+    """真实 pytest 集成用例固定走直接执行路径，不触发 UAC 提权弹窗。"""
+    monkeypatch.setattr(task_executors, "_is_admin", lambda: True)
+    yield
 
 
 def _fresh_store(tmp_path, monkeypatch):

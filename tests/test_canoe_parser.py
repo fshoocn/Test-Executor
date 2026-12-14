@@ -16,6 +16,13 @@ from services.canoe_parser import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_canoe_process(monkeypatch):
+    """桩掉进程扫描：quit 后的“等待进程退出”在测试中立即返回。"""
+    monkeypatch.setattr(canoe_parser, "_canoe_process_running", lambda: False)
+    yield
+
+
 def make_node(kind, name, children=(), ident=""):
     """模拟 py_canoe 的 TestTreeNode（kind 只需 name 属性，与 TestTreeNodeKind 一致）。"""
     return SimpleNamespace(
@@ -432,3 +439,36 @@ def test_detach_canoe_never_quits():
 
     canoe_parser.detach_canoe(AttachedCANoe())
     assert calls == ["close"]
+
+
+def test_quit_canoe_waits_until_process_gone(monkeypatch):
+    """quit 后必须等 CANoe 进程真正退出（COM 控制权释放）才返回，
+    否则下一个任务自带的 CANoe Open 会撞上垂死实例报 com_error。"""
+    states = iter([True, True, False])  # 进程滞后 2 次轮询才消失
+    monkeypatch.setattr(canoe_parser, "_canoe_process_running", lambda: next(states))
+
+    class OKCanoe:
+        application = SimpleNamespace()
+
+        def quit(self, timeout=None):
+            return True
+
+    logs = []
+    canoe_parser.quit_canoe(OKCanoe(), logs.append)
+    assert not any("未在" in line for line in logs)  # 等到进程消失，无告警
+
+
+def test_quit_canoe_warns_when_process_lingers(monkeypatch):
+    """CANoe 进程迟迟不退出：等待超时后明确告警（不静默交棒）。"""
+    monkeypatch.setattr(canoe_parser, "_canoe_process_running", lambda: True)
+    monkeypatch.setattr(canoe_parser, "EXIT_WAIT_S", 0)
+
+    class OKCanoe:
+        application = SimpleNamespace()
+
+        def quit(self, timeout=None):
+            return True
+
+    logs = []
+    canoe_parser.quit_canoe(OKCanoe(), logs.append)
+    assert any("未在" in line and "退出" in line for line in logs)

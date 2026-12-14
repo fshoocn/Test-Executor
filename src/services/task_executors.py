@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Protocol
 
 from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam
-from services import app_log, paths, python_runtime, run_control
+from services import app_log, elevation, paths, python_runtime, run_control
 
 logger = app_log.get_logger(__name__)
 
@@ -57,6 +57,11 @@ def find_executor(task: Task):
     return None
 
 
+def _is_admin() -> bool:
+    """当前进程是否拥有管理员权限（委托 services.elevation）。"""
+    return elevation.is_admin()
+
+
 class PytestExecutor:
     """pytest 任务：子进程运行 pytest，JUnit XML 收集结果并留档产物。"""
 
@@ -71,6 +76,9 @@ class PytestExecutor:
         if not folder.is_dir():
             log(f"[PYTEST] !! 脚本文件夹不存在：{folder}")
             return ExecResult(ok=False, message=f"脚本文件夹不存在：{folder}")
+        elevated = not _is_admin()
+        if elevated:
+            log("[PYTEST] !! 当前进程无管理员权限（启动时未授予）：需要管理员的用例会被跳过")
 
         node_ids: list[str] = []
         if task.case_keys:
@@ -130,7 +138,48 @@ class PytestExecutor:
         log(f"[PYTEST] 执行命令: {subprocess.list2cmdline(cmd)}")
         timeout_s = task.effective_timeout_s
         if timeout_s > 0:
-            log(f"[PYTEST] 执行超时限制: {timeout_s} 秒（任务设置，0=不限制）")
+            log(f"[PYTEST] 执行超时限制: {timeout_s} 秒（任务设置）")
+        else:
+            log("[PYTEST] 执行超时限制: 不限制（留空）")
+        returncode, stop_reason = self._run_child(
+            cmd, folder, env, output_path, log, timeout_s
+        )
+
+        total, passed, failed, skipped = self._parse_junit(xml_path)
+        if stop_reason:
+            log(f"[PYTEST] !! {stop_reason}")
+            return ExecResult(
+                ok=False,
+                passed=passed,
+                failed=failed,
+                total=total,
+                message=stop_reason,
+                report_path=str(xml_path),
+                log_dir=str(art_dir),
+            )
+        ok = returncode == 0 and passed > 0  # 与 CANoe 口径一致：无失败且至少 1 条实际通过
+        message = ""
+        if returncode == 0 and passed == 0:
+            if skipped > 0:
+                message = f"无用例实际执行（{skipped} 条全部被跳过，常见原因：权限不足/条件不满足）"
+            else:
+                message = "无用例实际执行（未运行任何用例）"
+        log(
+            f"[PYTEST] ==== pytest 任务结束：{'通过' if ok else '失败'}"
+            f"（用例 通过{passed} / 失败{failed} / 跳过{skipped} / 共{total}）===="
+        )
+        return ExecResult(
+            ok=ok,
+            passed=passed,
+            failed=failed,
+            total=total,
+            message=message,
+            report_path=str(xml_path),
+            log_dir=str(art_dir),
+        )
+
+    def _run_child(self, cmd, folder, env, output_path, log, timeout_s):
+        """已有管理员权限：直接运行子进程（管道实时输出 + 超时/取消）。"""
         proc = subprocess.Popen(
             cmd,
             cwd=str(folder),
@@ -143,33 +192,7 @@ class PytestExecutor:
         )
         assert proc.stdout is not None
         stop_reason = self._pump_output(proc, output_path, log, timeout_s)
-
-        total, passed, failed, skipped = self._parse_junit(xml_path)
-        if stop_reason:
-            message = f"任务{stop_reason}，已终止 pytest 进程"
-            log(f"[PYTEST] !! {message}")
-            return ExecResult(
-                ok=False,
-                passed=passed,
-                failed=failed,
-                total=total,
-                message=message,
-                report_path=str(xml_path),
-                log_dir=str(art_dir),
-            )
-        ok = proc.returncode == 0
-        log(
-            f"[PYTEST] ==== pytest 任务结束：{'通过' if ok else '失败'}"
-            f"（用例 通过{passed} / 失败{failed} / 跳过{skipped} / 共{total}）===="
-        )
-        return ExecResult(
-            ok=ok,
-            passed=passed,
-            failed=failed,
-            total=total,
-            report_path=str(xml_path),
-            log_dir=str(art_dir),
-        )
+        return proc.returncode, stop_reason
 
     def _pump_output(self, proc, output_path: Path, log, timeout_s: int) -> str:
         """持续读取子进程输出并监视超时/取消，返回停止原因（空串=正常结束）。
@@ -190,10 +213,10 @@ class PytestExecutor:
         with open(output_path, "w", encoding="utf-8") as f_out:
             while True:
                 if run_control.is_cancelled():
-                    stop_reason = "已取消"
+                    stop_reason = "任务已取消，已终止 pytest 进程"
                     break
                 if deadline is not None and time.monotonic() >= deadline:
-                    stop_reason = f"超时（限制 {timeout_s} 秒）"
+                    stop_reason = f"任务超时（限制 {timeout_s} 秒），已终止 pytest 进程"
                     break
                 try:
                     line = line_q.get(timeout=0.5)

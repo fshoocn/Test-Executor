@@ -48,12 +48,13 @@ def test_task_round_trip():
     assert Task.from_dict(task.to_dict()) == task
 
 
-def test_legacy_task_without_timeout_uses_default():
-    """旧版存档无 timeout_s 字段：回退默认超时（不是不限制）。"""
+def test_legacy_task_without_timeout_is_unlimited():
+    """旧版存档/留空的 timeout_s：不限制（0），不是默认限时。"""
     task = Task.from_dict({"name": "old"})
     assert task.timeout_s is None
-    assert task.effective_timeout_s == 3600
+    assert task.effective_timeout_s == 0
     assert Task.from_dict({"name": "t", "timeout_s": 0}).effective_timeout_s == 0
+    assert Task.from_dict({"name": "t", "timeout_s": 300}).effective_timeout_s == 300
 
 
 def test_legacy_param_kind_falls_back_to_default():

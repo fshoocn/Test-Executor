@@ -48,12 +48,15 @@ The self-check verifies Python, pywin32, the bundled py-canoe (`src/_vendor/py_c
 - **After a parse finishes (successfully or not), CANoe is closed** so no project is left open — including when the app attached to an already-running CANoe that had the target project loaded. With no CANoe running, parse opens the project, reads it and closes CANoe.
 - If CANoe is running with a *different* project, parsing aborts with a message (close CANoe first, or open the target project in CANoe) instead of replacing the open project.
 - CANoe **tasks** refuse to start while CANoe is running (the run needs exclusive control): close CANoe first. The app only force-closes CANoe sessions it opened itself.
+- After quitting CANoe, the app **waits until the CANoe process has fully exited** before handing over to the next task, so a following pytest task (which drives its own CANoe) never hits a dying COM instance.
 
 ## Runtime behavior
 
 - **Single instance**: only one executor instance may run at a time (a second launch is refused with a message). Inside one instance only one plan run can be active; starting a new run while one is active is rejected at the service layer. The lock uses a Windows named mutex when pywin32 is available and falls back to a lock file otherwise; a broken lock backend never blocks startup.
 - Task names must be unique (plans reference tasks by name). Renaming a task updates plan references automatically; deleting a task removes it from referencing plans after confirmation. Notify channel names follow the same rules, and renaming/deleting a script updates referencing tasks.
-- Each task has an execution timeout (default 3600 s, `0` = unlimited, per-task setting on the task page). A hung pytest run is terminated instead of blocking the plan forever.
+- Each task has an optional execution timeout (per-task setting on the task page; blank = unlimited). A hung pytest run is terminated when the limit is hit instead of blocking the plan forever.
+- A pytest task **passes only when at least one case actually passes**: an all-skipped run (e.g. cases skipping themselves because of missing rights) is reported as **failed** with the skip reason, never a silent green.
+- **Administrator rights are granted once at startup**: the app asks for elevation via a single UAC prompt when launched; all python test scripts then run elevated automatically — no prompts appear during unattended test runs. Declining UAC keeps the app running without elevation (admin-requiring cases will skip).
 - The test page has a **Stop** button while a plan is running: the current task is terminated and remaining tasks are marked cancelled.
 - Feishu webhook URLs are stored encrypted (Windows DPAPI, current user) in `src/data/notifications.json`.
 - Data files under `src/data/` are written atomically (temp file + replace); a crash mid-save never leaves a half-written archive.

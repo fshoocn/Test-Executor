@@ -87,7 +87,9 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
         app = create_canoe_session(log_dir)
         timeout_s = task.effective_timeout_s
         if timeout_s > 0:
-            slog(f"任务超时限制: {timeout_s} 秒（0=不限制）")
+            slog(f"任务超时限制: {timeout_s} 秒")
+        else:
+            slog("任务超时限制: 不限制（留空）")
         deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
         abort_reason = ""
         for module_name, case_names in plan.items():

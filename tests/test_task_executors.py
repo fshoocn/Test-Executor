@@ -14,6 +14,7 @@ def _isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(python_runtime, "SETTINGS_FILE", tmp_path / "settings.json")
     monkeypatch.setattr(run_control, "is_cancelled", lambda: False)
+    monkeypatch.setattr(task_executors, "_is_admin", lambda: True)  # 测试走直接执行路径，不触发 UAC
     yield
 
 
@@ -47,3 +48,34 @@ def test_pytest_cancel_terminates_running_test(tmp_path, monkeypatch):
     res = task_executors.PytestExecutor().run(task, [], lambda l: None)
 
     assert not res.ok and "取消" in res.message
+
+
+def test_pytest_all_skipped_is_not_ok(tmp_path):
+    """全部跳过（如缺少管理员权限）不得判为通过：无用例实际执行即失败。"""
+    folder = tmp_path / "skip_scripts"
+    folder.mkdir()
+    (folder / "test_skip.py").write_text(
+        "import pytest\n\n@pytest.mark.skip(reason='need admin')\ndef test_a():\n    pass\n",
+        encoding="utf-8",
+    )
+    task = Task(name="t", script_path=str(folder), timeout_s=60)
+    res = task_executors.PytestExecutor().run(task, [], lambda l: None)
+
+    assert not res.ok
+    assert "跳过" in res.message
+
+
+def test_pytest_mixed_pass_and_skip_is_ok(tmp_path):
+    """有实际通过的用例 + 允许的跳过（如 --nolog 类检查）时正常通过。"""
+    folder = tmp_path / "mixed_scripts"
+    folder.mkdir()
+    (folder / "test_mixed.py").write_text(
+        "import pytest\n\n"
+        "def test_ok():\n    pass\n\n"
+        "@pytest.mark.skip(reason='by design')\ndef test_skipped():\n    pass\n",
+        encoding="utf-8",
+    )
+    task = Task(name="t", script_path=str(folder), timeout_s=60)
+    res = task_executors.PytestExecutor().run(task, [], lambda l: None)
+
+    assert res.ok and res.passed == 1
