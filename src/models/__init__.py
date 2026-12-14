@@ -3,9 +3,14 @@
 from .case import Case, CaseSet, SingleCase, TestResult
 from .script import PytestOption, Script
 from .task import ParamKind, ParamSource, Task, TaskParam
-from .plan import FailureAction, TestPlan
+from .plan import FailureAction, NotificationMode, TestPlan
 from .result import ExecResult, PlanRun, RunStatus, TaskResult
-from .notification import CHANNEL_FEISHU_WEBHOOK, DEFAULT_TEMPLATE, NotificationChannel
+from .notification import (
+    CHANNEL_FEISHU_WEBHOOK,
+    DEFAULT_PLAN_TEMPLATE,
+    DEFAULT_TASK_TEMPLATE,
+    NotificationChannel,
+)
 
 __all__ = [
     "Case",
@@ -20,11 +25,13 @@ __all__ = [
     "ParamKind",
     "TestPlan",
     "FailureAction",
+    "NotificationMode",
     "ExecResult",
     "PlanRun",
     "RunStatus",
     "TaskResult",
     "NotificationChannel",
     "CHANNEL_FEISHU_WEBHOOK",
-    "DEFAULT_TEMPLATE",
+    "DEFAULT_PLAN_TEMPLATE",
+    "DEFAULT_TASK_TEMPLATE",
 ]

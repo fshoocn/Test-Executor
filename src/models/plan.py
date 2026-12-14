@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .notification import DEFAULT_PLAN_TEMPLATE, DEFAULT_TASK_TEMPLATE
 from .task import TaskParam
 
 
@@ -13,6 +14,13 @@ class FailureAction(str, Enum):
 
     STOP = "stop"  # 停止后续测试
     CONTINUE = "continue"  # 继续后续测试
+
+
+class NotificationMode(str, Enum):
+    """测试计划通知发送模式。"""
+
+    PLAN_END = "plan_end"
+    TASK_AND_PLAN = "task_and_plan"
 
 
 @dataclass
@@ -30,6 +38,12 @@ class TestPlan:
     task_names: list[str] = field(default_factory=list)  # 包含的测试任务（按名字引用）
     notify_channels: list[str] = field(default_factory=list)
     """执行完成后要通知的通知渠道（按名字引用，可多选；不勾选则不发送通知）。"""
+    notify_mode: NotificationMode = NotificationMode.PLAN_END
+    """通知发送模式：计划结束汇总，或逐任务 + 计划汇总。"""
+    plan_template: str = DEFAULT_PLAN_TEMPLATE
+    """测试计划汇总通知模板。"""
+    task_template: str = DEFAULT_TASK_TEMPLATE
+    """逐任务通知模板（仅逐任务模式使用）。"""
     params: list[TaskParam] = field(default_factory=list)
     task_failure: dict[str, FailureAction] = field(default_factory=dict)
     """按任务名记录失败处理方案（未设置的任务默认失败即停）。"""
@@ -117,6 +131,9 @@ class TestPlan:
             "description": self.description,
             "task_names": list(self.task_names),
             "notify_channels": list(self.notify_channels),
+            "notify_mode": self.notify_mode.value,
+            "plan_template": self.plan_template,
+            "task_template": self.task_template,
             "params": [p.to_dict() for p in self.params],
             "task_failure": {
                 name: action.value
@@ -134,18 +151,15 @@ class TestPlan:
                 task_failure[name] = FailureAction(action)
             except ValueError:
                 task_failure[name] = FailureAction.STOP
-        if not task_failure and data.get("on_task_failure"):
-            # 兼容旧的计划级设置：只应用到有后续任务的中间任务
-            try:
-                legacy = FailureAction(data["on_task_failure"])
-            except ValueError:
-                legacy = FailureAction.STOP
-            task_failure = {name: legacy for name in task_names[:-1]}
+        notify_mode = NotificationMode(data["notify_mode"])
         plan = cls(
             name=data.get("name", ""),
             description=data.get("description", ""),
             task_names=task_names,
             notify_channels=list(data.get("notify_channels", [])),
+            notify_mode=notify_mode,
+            plan_template=data["plan_template"],
+            task_template=data["task_template"],
             params=[TaskParam.from_dict(p) for p in data.get("params", [])],
             task_failure=task_failure,
             overrides={

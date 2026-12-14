@@ -7,8 +7,8 @@ from dataclasses import dataclass
 # 渠道类型：飞书 Webhook 机器人（后续可扩展钉钉/企微/邮件等）
 CHANNEL_FEISHU_WEBHOOK = "feishu_webhook"
 
-# 默认消息模板：演示 {{}} 插值、{% if %} 判断、{% for %} 循环
-DEFAULT_TEMPLATE = """\
+# 测试计划汇总通知默认模板：演示 {{}} 插值、{% if %} 判断、{% for %} 循环
+DEFAULT_PLAN_TEMPLATE = """\
 【冒烟测试】{{ status_text }}｜{{ plan_name }}
 测试时间：{{ started_at }}（耗时 {{ duration }} 秒）
 用例统计：通过 {{ passed }} / 失败 {{ failed }} / 共 {{ total }}
@@ -20,10 +20,16 @@ DEFAULT_TEMPLATE = """\
 全部任务执行正常。
 {% endif %}"""
 
+DEFAULT_TASK_TEMPLATE = """\
+【测试任务】{{ status_text }}｜{{ task_name }}
+所属计划：{{ plan_name }}
+任务耗时：{{ duration }} 秒
+用例统计：通过 {{ passed }} / 失败 {{ failed }} / 共 {{ total }}
+{% if message %}任务说明：{{ message }}{% endif %}"""
 
 @dataclass
 class NotificationChannel:
-    """通知渠道：名字、类型、webhook 地址、启用开关、消息模板。"""
+    """通知渠道：名字、类型、webhook 地址、启用开关。"""
 
     __test__ = False  # 防止 pytest 把本实体当作测试类收集
 
@@ -31,7 +37,6 @@ class NotificationChannel:
     channel_type: str = CHANNEL_FEISHU_WEBHOOK
     webhook_url: str = ""
     enabled: bool = True
-    template: str = DEFAULT_TEMPLATE
 
     def to_dict(self) -> dict:
         return {
@@ -39,15 +44,13 @@ class NotificationChannel:
             "channel_type": self.channel_type,
             "webhook_url": self.webhook_url,
             "enabled": self.enabled,
-            "template": self.template,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "NotificationChannel":
+    def from_dict(cls, data: dict) -> NotificationChannel:
         return cls(
             name=data.get("name", ""),
             channel_type=data.get("channel_type", CHANNEL_FEISHU_WEBHOOK),
             webhook_url=data.get("webhook_url", ""),
             enabled=bool(data.get("enabled", True)),
-            template=data.get("template", DEFAULT_TEMPLATE),
         )
