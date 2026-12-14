@@ -1,0 +1,28 @@
+"""存储路径锚定测试：所有 json 存档统一落在 paths.DATA_DIR 下。
+
+打包（flet pack）后数据目录锚定 exe 旁；各存储模块不得各自硬编码
+路径，否则打包运行时数据会散落到临时解包目录（onefile）而丢失。
+"""
+
+from services import (
+    notify_store,
+    paths,
+    plan_store,
+    python_runtime,
+    run_store,
+    script_store,
+    task_store,
+)
+
+
+def test_all_stores_anchored_to_paths_data_dir():
+    for module in (
+        task_store,
+        plan_store,
+        script_store,
+        notify_store,
+        run_store,
+    ):
+        assert module.DATA_DIR == paths.DATA_DIR, module.__name__
+        assert module.STORE_FILE.parent == paths.DATA_DIR, module.__name__
+    assert python_runtime.SETTINGS_FILE.parent == paths.DATA_DIR

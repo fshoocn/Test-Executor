@@ -6,12 +6,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from models import TestPlan
+from services import paths
 from services.json_store import JsonListStore
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "plans.json"
 
 _store = JsonListStore(STORE_FILE, TestPlan.from_dict)

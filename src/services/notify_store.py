@@ -11,13 +11,12 @@ webhook 地址经 :mod:`services.secret_store` 加密后落盘（DPAPI），
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 
 from models import NotificationChannel
-from services import plan_store, secret_store
+from services import paths, plan_store, secret_store
 from services.json_store import JsonListStore
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "notifications.json"
 
 _store = JsonListStore(STORE_FILE, NotificationChannel.from_dict)
