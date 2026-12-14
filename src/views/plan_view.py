@@ -6,16 +6,25 @@ from dataclasses import replace
 
 import flet as ft
 
-from models import FailureAction, ParamKind, ParamSource, TaskParam, TestPlan
+from models import (
+    FailureAction,
+    NotificationMode,
+    ParamKind,
+    ParamSource,
+    TaskParam,
+    TestPlan,
+)
 from services import (
     notify_store,
     plan_runner,
     plan_service,
     plan_store,
+    notify_service,
     python_runtime,
     run_store,
     task_store,
 )
+from services.template_engine import TemplateError
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     btn,
@@ -31,6 +40,81 @@ FAILURE_OPTIONS = [
     ft.dropdown.Option(key=FailureAction.STOP.value, text="停止后续测试"),
     ft.dropdown.Option(key=FailureAction.CONTINUE.value, text="继续后续测试"),
 ]
+
+NOTIFY_MODE_OPTIONS = [
+    ft.dropdown.Option(
+        key=NotificationMode.PLAN_END.value,
+        text="测试计划结束后发送一次汇总通知",
+        content=ft.Text(
+            "测试计划结束后发送一次汇总通知",
+            size=13,
+            weight=ft.FontWeight.W_400,
+            no_wrap=True,
+        ),
+        style=ft.ButtonStyle(
+            text_style=ft.TextStyle(
+                size=13,
+                weight=ft.FontWeight.W_400,
+            )
+        ),
+    ),
+    ft.dropdown.Option(
+        key=NotificationMode.TASK_AND_PLAN.value,
+        text="每个测试任务结束后发送一次，再发送计划汇总",
+        content=ft.Text(
+            "每个测试任务结束后发送一次，再发送计划汇总",
+            size=13,
+            weight=ft.FontWeight.W_400,
+            no_wrap=True,
+        ),
+        style=ft.ButtonStyle(
+            text_style=ft.TextStyle(
+                size=13,
+                weight=ft.FontWeight.W_400,
+            )
+        ),
+    ),
+]
+
+NOTIFY_TEMPLATE_HELP = """\
+通知模板语法：
+{{ 变量名 }}：插入变量值
+{% if 条件 %}...{% else %}...{% endif %}：条件判断
+{% for t in tasks %}...{% endfor %}：循环任务
+
+汇总模板（计划结束）可用变量：
+notify_type = summary
+status / status_text：计划状态（passed / failed / stopped / skipped / 中文）
+plan_name：计划名称
+started_at：计划开始时间
+finished_at：计划结束时间
+duration：计划总耗时（秒）
+total / passed / failed：用例总数、通过数、失败数
+passed_tasks / failed_tasks：通过任务数、失败任务数
+task_count：任务总数
+tasks：任务列表，循环变量 t 可用
+  t.name / t.status / t.status_text
+  t.total / t.passed / t.failed
+  t.duration / t.message
+  t.report_path / t.log_dir
+
+逐任务模板（任务结束）可用变量：
+notify_type = task
+task_name / name：当前任务名
+status / status_text：任务状态
+plan_name：所属计划名称
+started_at：计划开始时间
+finished_at：任务通知时间
+duration：当前任务耗时（秒）
+total / passed / failed：当前任务用例统计
+message：任务执行说明
+report_path / log_dir：任务报告和日志产物
+task：当前任务对象（含 name/status/status_text/total/passed/failed/duration/message/report_path/log_dir）
+
+示例：
+汇总：{{ plan_name }} 状态 {{ status_text }}，通过 {{ passed }} 条
+逐任务：任务 {{ task_name }}：{{ status_text }}，失败 {{ failed }} 条
+循环：{% for t in tasks %}{% if t.failed > 0 %}{{ t.name }}失败{{ t.failed }}条{% endif %}{% endfor %}"""
 
 _SOURCE_LABELS = {ParamSource.ENV: "环境变量", ParamSource.OPTION: "pytest 选项"}
 
@@ -492,6 +576,14 @@ def _task_selection_ui(draft, tasks, cb):
     )
 
 
+def notification_templates_visible(draft, channels) -> bool:
+    """计划已勾选至少一个可用通知渠道时显示模板配置。"""
+    if not channels or not draft.notify_channels:
+        return False
+    selected = set(draft.notify_channels)
+    return any(channel.name in selected for channel in channels)
+
+
 def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
     """新建/编辑测试计划的表单。"""
     param_rows = [
@@ -507,6 +599,70 @@ def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
                 value=c.name in draft.notify_channels,
                 data=c.name,
                 on_change=cb["notify_toggle"],
+            )
+        )
+
+    notification_controls: list[ft.Control] = []
+    if notification_templates_visible(draft, channels):
+        notification_controls = [
+            ft.Dropdown(
+                label="通知模式",
+                value=draft.notify_mode.value,
+                options=NOTIFY_MODE_OPTIONS,
+                text_size=13,
+                text_style=ft.TextStyle(
+                    size=13,
+                    weight=ft.FontWeight.W_400,
+                ),
+                expand=True,
+                on_select=cb["notify_mode"],
+            ),
+            ft.Container(
+                content=ft.Column(
+                    [
+                        ft.Text("汇总通知模板", size=14, weight=ft.FontWeight.BOLD),
+                        ft.TextField(
+                            value=draft.plan_template,
+                            multiline=True,
+                            min_lines=7,
+                            max_lines=12,
+                            on_change=cb["plan_template"],
+                            expand=True,
+                        ),
+                    ],
+                    spacing=6,
+                ),
+                expand=True,
+            ),
+        ]
+        if draft.notify_mode == NotificationMode.TASK_AND_PLAN:
+            notification_controls.append(
+                ft.Container(
+                    content=ft.Column(
+                        [
+                            ft.Text("逐任务通知模板", size=14, weight=ft.FontWeight.BOLD),
+                            ft.TextField(
+                                value=draft.task_template,
+                                multiline=True,
+                                min_lines=7,
+                                max_lines=12,
+                                on_change=cb["task_template"],
+                                expand=True,
+                            ),
+                        ],
+                        spacing=6,
+                    ),
+                    expand=True,
+                )
+            )
+        notification_controls.append(
+            ft.Container(
+                content=ft.Text(
+                    "点击标题后的 ? 图标可查看模板变量与用法",
+                    size=12,
+                    color=ft.Colors.GREY,
+                ),
+                padding=ft.Padding(top=4, bottom=4),
             )
         )
 
@@ -547,6 +703,29 @@ def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
                 border=ft.Border.all(1, ft.Colors.GREY_300),
                 border_radius=8,
                 padding=10,
+            ),
+            *(
+                [
+                    ft.Row(
+                        [
+                            section_title("通知模板"),
+                            ft.IconButton(
+                                icon=ft.Icons.HELP_OUTLINE,
+                                icon_size=18,
+                                tooltip="查看模板变量与用法",
+                                on_click=cb["notify_template_help"],
+                            ),
+                        ],
+                        spacing=4,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Column(
+                        notification_controls,
+                        spacing=10,
+                    ),
+                ]
+                if notification_templates_visible(draft, channels)
+                else []
             ),
             section_title("执行参数（同名合并，计划内所有任务共享；此处填写的值覆盖任务默认值）"),
             *param_rows,
@@ -611,6 +790,29 @@ def PlanView():
         if not draft.name.strip():
             set_show_errors(True)  # 必填项未填写：显示错误提示
             return
+        if notification_templates_visible(draft, channels):
+            if not draft.plan_template.strip():
+                show_message("汇总通知模板不能为空", title="保存失败")
+                return
+            if (
+                draft.notify_mode == NotificationMode.TASK_AND_PLAN
+                and not draft.task_template.strip()
+            ):
+                show_message("逐任务通知模板不能为空", title="保存失败")
+                return
+            try:
+                notify_service.render_template(
+                    draft.plan_template,
+                    notify_service.sample_context(),
+                )
+                if draft.notify_mode == NotificationMode.TASK_AND_PLAN:
+                    notify_service.render_template(
+                        draft.task_template,
+                        notify_service.sample_task_context(),
+                    )
+            except TemplateError as ex:
+                show_message(f"通知模板有误，请修正后再保存：\n{ex}", title="模板错误")
+                return
         plan = replace(
             draft,
             name=draft.name.strip(),
@@ -762,6 +964,44 @@ def PlanView():
             names.discard(e.control.data)
         set_draft(replace(draft, notify_channels=sorted(names)))
 
+    def on_notify_mode(e):
+        set_draft(
+            replace(
+                draft,
+                notify_mode=NotificationMode(e.control.value),
+            )
+        )
+
+    def on_plan_template(e):
+        set_draft(replace(draft, plan_template=e.control.value or ""))
+
+    def on_task_template(e):
+        set_draft(replace(draft, task_template=e.control.value or ""))
+
+    def on_notify_template_help(e):
+        def close(_=None):
+            ft.context.page.pop_dialog()
+
+        ft.context.page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("通知模板变量与用法"),
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            NOTIFY_TEMPLATE_HELP,
+                            selectable=True,
+                            size=12,
+                        )
+                    ],
+                    width=620,
+                    scroll=ft.ScrollMode.AUTO,
+                    tight=True,
+                ),
+                actions=[btn("关闭", close, primary=True)],
+            )
+        )
+
     def open_python_settings(e):
         try:
             effective = python_runtime.pytest_python()
@@ -804,6 +1044,10 @@ def PlanView():
         "task_move": on_task_move,
         "task_drop": on_task_drop,
         "notify_toggle": on_notify_toggle,
+        "notify_mode": on_notify_mode,
+        "plan_template": on_plan_template,
+        "task_template": on_task_template,
+        "notify_template_help": on_notify_template_help,
         "param_change": on_param_change,
         "param_change_dropdown": on_param_change_dropdown,
         "param_flag": on_param_flag,
