@@ -10,6 +10,8 @@ authors = [
 dependencies = [
     "flet>=1.1.4",
     "flet-shadcn-ui>=1.1.4",
+    "pytest>=8.0",
+    "pytest-html>=4.1",
     # py-canoe 已内置于 src/_vendor/py_canoe（来源 E:\py-canoe，MIT），依赖的 pywin32 在此直接声明。
     "pywin32>=312; sys_platform == 'win32'",
     "typing-extensions>=4.12",
@@ -23,6 +25,7 @@ dev = [
     # Integration testing with `flet test` / pytest. The `test` extra brings in
     # pytest, pytest-asyncio and the screenshot-comparison dependencies.
     "flet[test]>=1.1.4",
+    "pyinstaller>=6.22.3",
 ]
 
 [tool.pytest.ini_options]

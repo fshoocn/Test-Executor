@@ -270,7 +270,7 @@ def _param_row(i, p: TaskParam, cb):
                 label="默认值",
                 value=p.value,
                 expand=True,
-                hint_text="计划中可覆盖",
+                hint_text="计划中可覆盖；支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S",
                 on_change=lambda e, i=i: cb["param_change"](i, "value", e),
             )
         )
@@ -297,26 +297,27 @@ def _is_canoe_script(script_path: str) -> bool:
 
 
 def _option_add_row(draft, discovered, discovering, cb):
-    """pytest 自定义选项（导入脚本时已解析好）：从下拉框选择后加入任务参数。"""
+    """常用 pytest 内置选项与脚本自定义选项：选择后加入任务参数。"""
     added = {p.name for p in draft.params if p.source == ParamSource.OPTION}
+    available = pytest_options.available_options(discovered)
     options = [
         ft.dropdown.Option(
             key=o.name,
             text=f"{o.name}  {o.help}".strip()[:80],
         )
-        for o in discovered
+        for o in available
         if o.name not in added
     ]
     if discovering:
         hint = "正在解析 pytest 自定义选项…"
     elif not discovered:
-        hint = "该脚本无自定义选项（conftest.py 无 pytest_addoption）"
+        hint = "可添加常用 pytest 选项；脚本暂无自定义选项"
     else:
-        hint = None
+        hint = "可添加常用 pytest 选项或脚本自定义选项"
     return ft.Row(
         [
             ft.Dropdown(
-                label="从 pytest 自定义选项添加（导入脚本时已解析）",
+                label="从 pytest 常用/自定义选项添加",
                 options=options,
                 hint_text=hint,
                 expand=True,
@@ -720,7 +721,8 @@ def TaskView():
         set_draft(replace(draft, params=draft.params[:index] + draft.params[index + 1:]))
 
     def on_option_add(e):
-        option = next((o for o in script_options if o.name == e.control.value), None)
+        available = pytest_options.available_options(script_options)
+        option = next((o for o in available if o.name == e.control.value), None)
         if option is None:
             return
         is_flag = option.kind == ParamKind.FLAG
@@ -728,7 +730,13 @@ def TaskView():
             name=option.name,
             source=ParamSource.OPTION,
             kind=option.kind,
-            value="false" if is_flag else "",
+            value=(
+                "false"
+                if is_flag
+                else r"Reports\{key}_{datetime}.html"
+                if option.name == "--html"
+                else ""
+            ),
             choices=list(option.choices),
         )
         set_draft(replace(draft, params=[*draft.params, new_param]))

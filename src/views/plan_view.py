@@ -72,7 +72,10 @@ def _plan_param_row(i, p: TaskParam, default: TaskParam | None, cb):
             label="值",
             value=p.value,
             expand=True,
-            hint_text=f"任务默认值：{default_text or '-'}（留空则使用默认值）",
+            hint_text=(
+                f"任务默认值：{default_text or '-'}（留空则使用默认值；"
+                "支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S）"
+            ),
             on_change=lambda e, i=i: cb["param_change"](i, "value", e),
         )
     return ft.Row(
@@ -124,7 +127,10 @@ def _override_row(task_name: str, p: TaskParam, inherited: str, current: str, cb
             label="单任务覆盖",
             value=current,
             expand=True,
-            hint_text=f"留空沿用批量值：{inherited or '-'}",
+            hint_text=(
+                f"留空沿用批量值：{inherited or '-'}；"
+                "支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S"
+            ),
             on_change=on_change,
         )
     return ft.Row(

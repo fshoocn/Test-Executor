@@ -1,11 +1,12 @@
 """pytest 执行器的超时与取消测试（真实子进程；挂起用例必须可被终止）。"""
 
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from models import Task
+from models import ParamKind, ParamSource, Task, TaskParam
 from services import paths, python_runtime, run_control, task_executors
 
 
@@ -63,6 +64,32 @@ def test_pytest_all_skipped_is_not_ok(tmp_path):
 
     assert not res.ok
     assert "跳过" in res.message
+
+
+def test_pytest_html_option_expands_datetime_and_creates_directory(tmp_path):
+    """--html 支持任务名/时间变量，并在执行前创建相对报告目录。"""
+    folder = tmp_path / "html_scripts"
+    folder.mkdir()
+    task = Task(name="Key", script_path=str(folder))
+    params = [
+        TaskParam(
+            name="--html",
+            source=ParamSource.OPTION,
+            kind=ParamKind.VALUE,
+            value=r"Reports\{key}_{datetime}.html",
+        )
+    ]
+    run_at = datetime(2026, 12, 10, 10, 20, 11)
+    args = task_executors.PytestExecutor()._option_args(
+        params,
+        lambda line: None,
+        folder=folder,
+        run_at=run_at,
+        task=task,
+    )
+
+    assert args == [r"--html=Reports\Key_20261210_102011.html"]
+    assert (folder / "Reports").is_dir()
 
 
 def test_pytest_mixed_pass_and_skip_is_ok(tmp_path):

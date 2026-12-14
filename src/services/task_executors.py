@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Protocol
 
 from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam
-from services import app_log, paths, python_runtime, run_control
+from services import app_log, paths, pytest_options, python_runtime, run_control
 
 logger = app_log.get_logger(__name__)
 
@@ -109,14 +109,31 @@ class PytestExecutor:
 
         env = python_runtime.subprocess_env(python)
         env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")  # 与 pytest_options 一致：子进程输出按 UTF-8 解码
+        run_at = datetime.now()
+        param_context = {
+            "task_name": task.name,
+            "key": paths.safe_name(task.name),
+            "script_name": folder.name,
+        }
         for p in params:
             if p.source == ParamSource.ENV and p.name and p.value != "":
-                env[p.name] = p.value  # 计划内填写的环境变量注入执行进程
-                log(f"[PYTEST] 注入环境变量 {p.name}={p.value!r}")
-        option_args = self._option_args(params, log)
+                resolved_value = pytest_options.resolve_param_value(
+                    p.value,
+                    now=run_at,
+                    context=param_context,
+                )
+                env[p.name] = resolved_value  # 计划内填写的环境变量注入执行进程
+                log(f"[PYTEST] 注入环境变量 {p.name}={resolved_value!r}")
+        option_args = self._option_args(
+            params,
+            log,
+            folder=folder,
+            run_at=run_at,
+            task=task,
+        )
 
         # 产物留档：junit 报告 + pytest 输出（data/task_artifacts 下，锚定代码目录）
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = run_at.strftime("%Y%m%d_%H%M%S")
         art_dir = (
             paths.DATA_DIR
             / "task_artifacts"
@@ -253,9 +270,21 @@ class PytestExecutor:
             proc.kill()
             proc.wait()
 
-    def _option_args(self, params, log) -> list[str]:
+    def _option_args(
+        self,
+        params,
+        log,
+        folder: Path | None = None,
+        run_at: datetime | None = None,
+        task: Task | None = None,
+    ) -> list[str]:
         """pytest 选项参数：开关为 true 时追加 ``--name``，键值非空时追加 ``--name=value``。"""
         args: list[str] = []
+        context = {
+            "task_name": task.name if task is not None else "",
+            "key": paths.safe_name(task.name) if task is not None else "",
+            "script_name": folder.name if folder is not None else "",
+        }
         for p in params:
             if p.source != ParamSource.OPTION or not p.name:
                 continue
@@ -266,7 +295,19 @@ class PytestExecutor:
             else:
                 if p.value == "":
                     continue
-                args.append(f"{p.name}={p.value}")
+                resolved = pytest_options.resolve_param_value(
+                    p.value,
+                    now=run_at,
+                    context=context,
+                )
+                if p.name == "--html" and folder is not None:
+                    html_path = Path(resolved)
+                    target_path = html_path if html_path.is_absolute() else folder / html_path
+                    try:
+                        target_path.parent.mkdir(parents=True, exist_ok=True)
+                    except OSError as ex:
+                        log(f"[PYTEST] !! 创建 HTML 报告目录失败：{ex}")
+                args.append(f"{p.name}={resolved}")
             log(f"[PYTEST] 追加选项 {args[-1]}")
         return args
 

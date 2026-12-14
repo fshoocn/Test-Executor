@@ -64,6 +64,8 @@ uv run python scripts/canoe_selfcheck.py
 ## 运行行为
 
 - **pytest 自定义选项**（脚本 `conftest.py` 中 `pytest_addoption` 声明）在导入脚本时即解析并随脚本保存——编辑任务时直接选用，无需单独"发现选项"。重新导入脚本会刷新选项。
+- **pytest 常用内置选项**已在任务参数下拉框中提供（如 `--html`、`--self-contained-html`、`-v`、`-q`、`--tb`、`--capture`、`--maxfail` 等），脚本自定义选项仍可继续合并选择。
+- pytest 参数值支持时间变量：可使用 `{date}`（`YYYYMMDD`）、`{time}`（`HHMMSS`）、`{datetime}` / `{timestamp}`（`YYYYMMDD_HHMMSS`）、`{task_name}`、`{key}`，也支持 Python `strftime` 格式（如 `Reports\Key_%Y%m%d_%H%M%S.html`）。示例：`Reports\{key}_{datetime}.html` 会在任务名为 `Key` 时生成 `Reports\Key_20261210_102011.html`。变量解析发生在每次 pytest 执行开始前，任务内的多个参数共享同一次运行时刻。
 - **单实例**：同一时间只允许一个执行器实例在线（再次启动会被提示拒绝）；同一实例内同一时间只允许一个计划在执行（服务层互斥拒绝重复发起）。单实例锁优先使用 Windows 命名互斥量（pywin32 可用时），否则退化为锁文件；锁机制自身出错也不会阻塞启动。
 - 任务名必须唯一（计划按名字引用任务）。任务改名会自动同步计划引用；删除任务会先确认并在引用它的计划中移除该任务。通知渠道名同理；脚本改名/删除会同步更新引用它的任务。
 - 每个任务可设置执行超时（任务页按任务配置，留空 = 不限制）。pytest 用例挂起时到时强制终止，不再永久卡住整个计划。
