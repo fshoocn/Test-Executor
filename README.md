@@ -52,6 +52,7 @@ The self-check verifies Python, pywin32, the bundled py-canoe (`src/_vendor/py_c
 
 ## Runtime behavior
 
+- **pytest custom options** (declared via `pytest_addoption` in the script's `conftest.py`) are parsed when the script is imported and stored with it — editing a task can pick them immediately, no separate "discover options" step. Re-importing a script refreshes them.
 - **Single instance**: only one executor instance may run at a time (a second launch is refused with a message). Inside one instance only one plan run can be active; starting a new run while one is active is rejected at the service layer. The lock uses a Windows named mutex when pywin32 is available and falls back to a lock file otherwise; a broken lock backend never blocks startup.
 - Task names must be unique (plans reference tasks by name). Renaming a task updates plan references automatically; deleting a task removes it from referencing plans after confirmation. Notify channel names follow the same rules, and renaming/deleting a script updates referencing tasks.
 - Each task has an optional execution timeout (per-task setting on the task page; blank = unlimited). A hung pytest run is terminated when the limit is hit instead of blocking the plan forever.

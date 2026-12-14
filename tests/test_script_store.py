@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from models import CaseSet, Script, SingleCase, TestResult
+from models import CaseSet, ParamKind, PytestOption, Script, SingleCase, TestResult
 from services import script_store
 from services.json_store import JsonListStore
 
@@ -36,6 +36,19 @@ def test_models_round_trip():
     script = _sample_script()
     restored = Script.from_dict(script.to_dict())
     assert restored == script
+
+
+def test_options_round_trip_and_legacy_compat():
+    """pytest 选项随脚本序列化；旧存档无 options 键回退 None（未解析）。"""
+    script = Script(
+        name="s",
+        options=[PytestOption(name="--car-model", kind=ParamKind.VALUE, choices=["A", "B"])],
+    )
+    assert Script.from_dict(script.to_dict()) == script
+    assert Script.from_dict(script.to_dict()).options[0].choices == ["A", "B"]
+
+    assert Script.from_dict({"name": "old", "cases": []}).options is None  # 旧存档
+    assert Script.from_dict(Script(name="e", options=[]).to_dict()).options == []  # 已解析且无选项
 
 
 def test_store_persists_across_reload(tmp_path, monkeypatch):
@@ -98,6 +111,34 @@ def test_saving_import_updates_matching_path_and_preserves_metadata(
             cases=imported.cases,
         )
     ]
+
+
+def test_saving_import_refreshes_options(tmp_path, monkeypatch):
+    """重新导入同路径脚本：用例与 pytest 选项都刷新，用户编辑的元数据保留。"""
+    from dataclasses import replace
+
+    monkeypatch.setattr(
+        script_store, "_store", JsonListStore(tmp_path / "scripts.json", Script.from_dict)
+    )
+    existing = Script(
+        name="Renamed by user",
+        description="Custom",
+        path=Path("tests/smoke"),
+        options=[PytestOption(name="--old")],
+    )
+    imported = replace(
+        existing,
+        name="smoke",
+        description="Imported",
+        options=[PytestOption(name="--new")],
+    )
+    script_store.add_script(existing)
+
+    index = script_store.save_imported_script(imported)
+    saved = script_store.get_scripts()[index]
+
+    assert (saved.name, saved.description) == ("Renamed by user", "Custom")
+    assert [o.name for o in saved.options] == ["--new"]
 
 
 def test_delete_script_cascades_tasks_and_plans(tmp_path, monkeypatch):

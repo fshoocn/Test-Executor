@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Callable
 
 from models import Script
-from services import canoe_parser, pytest_parser
+from services import app_log, canoe_parser, pytest_parser
+
+logger = app_log.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -47,14 +49,32 @@ def find(kind: str) -> ScriptImporter | None:
     return next((i for i in _importers if i.kind == kind), None)
 
 
+def _parse_pytest_with_options(folder: Path) -> Script:
+    """解析 pytest 脚本：用例树 + 自定义选项一次解析好。
+
+    选项来自脚本目录的 ``pytest --help``（conftest 的 pytest_addoption），
+    随脚本保存；任务编辑时直接使用，无需再手动“发现选项”。
+    发现失败不阻塞用例导入（``options`` 留 None，任务编辑时自动补解析）。
+    """
+    from services import pytest_options
+
+    script = pytest_parser.parse_pytest_folder(folder)
+    try:
+        script.options = pytest_options.discover(folder)
+    except Exception:
+        logger.exception("发现 pytest 选项失败（用例照常导入，选项稍后自动补解析）：%s", folder)
+        script.options = None
+    return script
+
+
 register(
     ScriptImporter(
         kind="pytest",
         label="pytest",
-        parse=pytest_parser.parse_pytest_folder,
+        parse=_parse_pytest_with_options,
         pick="folder",
         pick_title="选择 pytest 测试用例文件夹",
-        busy_message="正在解析 pytest 测试用例…",
+        busy_message="正在解析 pytest 测试用例与自定义选项…",
     )
 )
 

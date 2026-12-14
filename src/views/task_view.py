@@ -296,8 +296,8 @@ def _is_canoe_script(script_path: str) -> bool:
     return canoe is not None and Path(script_path).suffix.lower().removeprefix(".") in canoe.extensions
 
 
-def _discover_row(draft, discovered, cb):
-    """已发现的 pytest 选项：从下拉框选择后加入任务参数。"""
+def _option_add_row(draft, discovered, discovering, cb):
+    """pytest 自定义选项（导入脚本时已解析好）：从下拉框选择后加入任务参数。"""
     added = {p.name for p in draft.params if p.source == ParamSource.OPTION}
     options = [
         ft.dropdown.Option(
@@ -307,13 +307,18 @@ def _discover_row(draft, discovered, cb):
         for o in discovered
         if o.name not in added
     ]
+    if discovering:
+        hint = "正在解析 pytest 自定义选项…"
+    elif not discovered:
+        hint = "该脚本无自定义选项（conftest.py 无 pytest_addoption）"
+    else:
+        hint = None
     return ft.Row(
         [
-            btn("发现选项", cb["discover"], primary=True),
             ft.Dropdown(
-                label="从已发现的 pytest 选项添加",
+                label="从 pytest 自定义选项添加（导入脚本时已解析）",
                 options=options,
-                hint_text="先点击“发现选项”（读取脚本目录 pytest --help）" if not discovered else None,
+                hint_text=hint,
                 expand=True,
                 on_select=cb["option_add"],
             ),
@@ -325,7 +330,7 @@ def _discover_row(draft, discovered, cb):
 
 def _task_form(
     title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets,
-    discovered, timeout_text, show_errors, cb,
+    discovered, discovering, timeout_text, show_errors, cb,
 ):
     """新增/编辑任务的表单。"""
     script_index = _find_script_index(scripts, draft)
@@ -467,7 +472,7 @@ def _task_form(
             ),
             case_box,
             section_title("执行参数（默认值；测试计划中可覆盖）"),
-            *([] if _is_canoe_script(draft.script_path) else [_discover_row(draft, discovered, cb)]),
+            *([] if _is_canoe_script(draft.script_path) else [_option_add_row(draft, discovered, discovering, cb)]),
             *param_rows,
             btn("添加环境变量", cb["param_add"]),
             ft.Row(
@@ -494,16 +499,20 @@ def TaskView():
     draft, set_draft = ft.use_state(None)
     draft_index, set_draft_index = ft.use_state(None)
     show_errors, set_show_errors = ft.use_state(False)
-    timeout_text, set_timeout_text = ft.use_state("")  # 执行超时输入（空=默认值）
-    discovered, set_discovered = ft.use_state([])  # 脚本目录 pytest --help 发现的选项
+    timeout_text, set_timeout_text = ft.use_state("")  # 执行超时输入（空=不限制）
+    discovered, set_discovered = ft.use_state([])  # 旧存档脚本自动补解析出的 pytest 选项
+    discovering, set_discovering = ft.use_state(False)  # 自动补解析进行中
 
     scripts = script_store.get_scripts()
 
     case_items: list[CaseItem] = []
+    script_options: list = []  # 当前脚本的 pytest 选项（导入时已解析，直接可用）
     if draft is not None:
         idx = _find_script_index(scripts, draft)
         if idx is not None:
             case_items = _iter_cases(scripts[idx].cases)
+            stored = scripts[idx].options
+            script_options = list(stored) if stored is not None else list(discovered)
     all_case_keys = [it.key for it in case_items]
     visible_items, all_tags, all_sets = _filter_cases(
         case_items,
@@ -513,6 +522,25 @@ def TaskView():
 
     def on_search(e):
         set_query(e.control.value or "")
+
+    async def _auto_discover(index):
+        """旧存档脚本未解析过选项：自动补解析一次并存回脚本，无需手动发现。"""
+        s = scripts[index]
+        folder = str(s.path) if s.path is not None else ""
+        if s.options is not None or not folder or not Path(folder).is_dir():
+            return
+        if _is_canoe_script(folder):
+            return
+        set_discovering(True)
+        try:
+            found = await asyncio.to_thread(pytest_options.discover, folder)
+        except Exception:
+            logger.exception("自动解析 pytest 选项失败：%s", folder)
+            return
+        finally:
+            set_discovering(False)
+        script_store.update_script(index, replace(s, options=list(found)))
+        set_discovered(list(found))
 
     def start_create(e):
         set_case_query("")
@@ -525,7 +553,7 @@ def TaskView():
         set_discovered([])
         set_draft(Task())
 
-    def start_edit(index):
+    async def start_edit(index):
         task = tasks[index]
         set_case_query("")
         set_set_filter("")
@@ -542,6 +570,7 @@ def TaskView():
                 params=[replace(p, choices=list(p.choices)) for p in task.params],
             )
         )
+        await _auto_discover(index)
 
     def on_cancel(e):
         set_draft(None)
@@ -611,7 +640,7 @@ def TaskView():
     def on_timeout_change(e):
         set_timeout_text(e.control.value or "")
 
-    def on_script_select(e):
+    async def on_script_select(e):
         key = e.control.value
         if key is None:
             return
@@ -620,7 +649,7 @@ def TaskView():
         set_set_filter("")
         set_desc_query("")
         set_tag_filter("")
-        set_discovered([])  # 脚本变化后，已发现的选项需重新发现
+        set_discovered([])
         set_draft(
             replace(
                 draft,
@@ -629,6 +658,7 @@ def TaskView():
                 case_keys=[],
             )
         )
+        await _auto_discover(int(key))
 
     def on_case_select(keys):
         # DataTable 多选回调：整组替换已选用例（保持排序稳定）
@@ -689,23 +719,8 @@ def TaskView():
     def on_param_remove(index):
         set_draft(replace(draft, params=draft.params[:index] + draft.params[index + 1:]))
 
-    async def on_discover(e):
-        folder = draft.script_path or ""
-        if not folder or not Path(folder).is_dir():
-            show_message("请先选择 pytest 脚本（脚本文件夹）再发现选项。", title="无法发现")
-            return
-        try:
-            found = await asyncio.to_thread(pytest_options.discover, folder)
-        except Exception as ex:
-            logger.exception("发现 pytest 选项失败：%s", folder)
-            show_message(f"发现选项失败：\n{ex}", title="发现失败")
-            return
-        set_discovered(found)
-        if not found:
-            show_message("脚本目录的 pytest --help 中未找到自定义选项（conftest.py 无 pytest_addoption）。", title="未发现选项")
-
     def on_option_add(e):
-        option = next((o for o in discovered if o.name == e.control.value), None)
+        option = next((o for o in script_options if o.name == e.control.value), None)
         if option is None:
             return
         is_flag = option.kind == ParamKind.FLAG
@@ -735,7 +750,6 @@ def TaskView():
         "param_kind": on_param_kind,
         "param_add": on_param_add,
         "param_remove": on_param_remove,
-        "discover": on_discover,
         "option_add": on_option_add,
         "save": on_save,
         "cancel": on_cancel,
@@ -776,7 +790,8 @@ def TaskView():
                 },
                 all_tags,
                 all_sets,
-                discovered,
+                script_options,
+                discovering,
                 timeout_text,
                 show_errors,
                 cb,
@@ -801,7 +816,7 @@ def TaskView():
                         "操作", "actions", width=_COL_ACTION_WIDTH,
                         formatter=lambda r: ft.Row(
                             [
-                                btn("编辑", lambda e, i=r.data: start_edit(i)),
+                                btn("编辑", lambda e, i=r.data: asyncio.ensure_future(start_edit(i))),
                                 btn(
                                     "删除",
                                     lambda e, i=r.data: on_delete_request(i),

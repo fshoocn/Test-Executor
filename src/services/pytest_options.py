@@ -11,26 +11,16 @@ from __future__ import annotations
 
 import re
 import subprocess
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from models import ParamKind
+from models.script import PytestOption  # noqa: F401  # 兼容旧导入路径（实体已移至 models）
 from services import app_log, python_runtime
 
 logger = app_log.get_logger(__name__)
 
 _OPTION_LINE = re.compile(r"^  (--[\w-]+)(?:=(\{[^}]*\}|\S+))?(?:\s{2,}(.*))?$")
 _CONTINUATION = re.compile(r"^\s{4,}(\S.*)$")
-
-
-@dataclass
-class PytestOption:
-    """从 help 解析出的自定义选项。"""
-
-    name: str
-    kind: ParamKind
-    choices: list[str] = field(default_factory=list)
-    help: str = ""
 
 
 def parse_help(text: str) -> list[PytestOption]:

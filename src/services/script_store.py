@@ -30,11 +30,13 @@ def add_script(script: Script) -> None:
 
 
 def save_imported_script(script: Script) -> int:
-    """保存导入结果；同一路径已有脚本时更新用例树并保留用户编辑的元数据。"""
+    """保存导入结果；同一路径已有脚本时更新用例树与 pytest 选项、保留用户编辑的元数据。"""
     if script.path is not None:
         for index, existing in enumerate(_store.list()):
             if existing.path == script.path:
-                _store.update(index, replace(existing, cases=script.cases))
+                _store.update(
+                    index, replace(existing, cases=script.cases, options=script.options)
+                )
                 return index
     _store.add(script)
     return len(_store.list()) - 1

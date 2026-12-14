@@ -1,7 +1,7 @@
 """数据模型层：脚本与用例的实体类（纯数据，不依赖 flet）。"""
 
 from .case import Case, CaseSet, SingleCase, TestResult
-from .script import Script
+from .script import PytestOption, Script
 from .task import ParamKind, ParamSource, Task, TaskParam
 from .plan import FailureAction, TestPlan
 from .result import ExecResult, PlanRun, RunStatus, TaskResult
@@ -13,6 +13,7 @@ __all__ = [
     "SingleCase",
     "TestResult",
     "Script",
+    "PytestOption",
     "Task",
     "TaskParam",
     "ParamSource",
