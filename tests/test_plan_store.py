@@ -27,21 +27,43 @@ def test_per_task_failure_action():
         task_names=["A", "B"], task_failure={"A": FailureAction.CONTINUE}
     )
     assert plan.failure_action("A") == FailureAction.CONTINUE
-    assert plan.failure_action("B") == FailureAction.STOP  # 未设置默认失败即停
+    assert not plan.needs_failure_action("B")
+    assert plan.failure_action("B") == FailureAction.STOP
 
     # 往返序列化保留按任务设置
     assert TestPlan.from_dict(plan.to_dict()) == plan
 
-    # 旧存档：计划级 on_task_failure 迁移到计划内所有任务
+    # 旧存档：计划级 on_task_failure 只迁移到有后续任务的中间任务
     legacy = TestPlan.from_dict(
         {"name": "P", "task_names": ["A", "B"], "on_task_failure": "continue"}
     )
     assert legacy.failure_action("A") == FailureAction.CONTINUE
-    assert legacy.failure_action("B") == FailureAction.CONTINUE
+    assert not legacy.needs_failure_action("B")
+    assert legacy.normalized_task_failure() == {"A": FailureAction.CONTINUE}
 
     # 非法值回退默认
     bad = TestPlan.from_dict({"name": "P", "task_failure": {"A": "bogus"}})
     assert bad.failure_action("A") == FailureAction.STOP
+
+
+def test_failure_policy_is_removed_for_last_and_single_task():
+    """末任务和只有一个任务时不保留失败处理策略。"""
+    last = TestPlan(
+        task_names=["A", "B"],
+        task_failure={
+            "A": FailureAction.CONTINUE,
+            "B": FailureAction.CONTINUE,
+        },
+    )
+    assert last.normalized_task_failure() == {"A": FailureAction.CONTINUE}
+    assert "B" not in last.to_dict()["task_failure"]
+
+    single = TestPlan(
+        task_names=["A"],
+        task_failure={"A": FailureAction.CONTINUE},
+    )
+    assert single.normalized_task_failure() == {}
+    assert single.to_dict()["task_failure"] == {}
 
 
 def test_plan_round_trip():
@@ -113,6 +135,60 @@ def test_plan_only_includes_task_params():
         ],
     )
     assert plan_service.plan_params(plan, []) == []
+
+
+def test_plan_tasks_follow_execution_order_and_reorder_helpers():
+    """计划任务按 task_names 顺序排列，并可通过上下移或拖拽调整。"""
+    a = Task(name="A")
+    b = Task(name="B")
+    c = Task(name="C")
+    plan = TestPlan(task_names=["C", "A", "B"])
+
+    assert [task.name for task in plan_service.plan_tasks(plan, [a, b, c])] == [
+        "C",
+        "A",
+        "B",
+    ]
+    assert plan_service.move_task_by_offset(["A", "B", "C"], "B", -1) == [
+        "B",
+        "A",
+        "C",
+    ]
+    assert plan_service.move_task_by_offset(["A", "B", "C"], "C", 1) == [
+        "A",
+        "B",
+        "C",
+    ]
+    assert plan_service.move_task_to_target(["A", "B", "C"], "C", "A") == [
+        "C",
+        "A",
+        "B",
+    ]
+
+
+def test_plan_task_selector_keeps_available_tasks_visible():
+    """任务选择面板必须保留固定高度和可滚动任务卡片，不因布局 collapse。"""
+    from views.plan_view import _task_selection_ui
+
+    draft = TestPlan()
+    tasks = [Task(name="A", description="任务A"), Task(name="B", description="任务B")]
+    cb = {
+        "task_toggle": lambda e: None,
+        "task_move": lambda name, offset: None,
+        "task_drop": lambda source, target: None,
+        "task_failure": lambda e: None,
+    }
+    layout = _task_selection_ui(draft, tasks, cb)
+
+    assert layout.height == 300
+    assert len(layout.controls) == 2
+    assert all(panel.height == 300 for panel in layout.controls)
+
+    available_panel = layout.controls[0]
+    available_column = available_panel.content
+    available_cards = available_column.controls[1]
+    assert available_cards.height == 244
+    assert len(available_cards.controls) == 2
 
 
 def test_plan_value_overrides_task_default_and_keeps_kind():

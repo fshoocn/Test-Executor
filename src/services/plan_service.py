@@ -12,9 +12,35 @@ from models import Task, TaskParam, TestPlan
 
 
 def plan_tasks(plan: TestPlan, all_tasks: list[Task]) -> list[Task]:
-    """返回计划包含的测试任务（按名字引用 task_store 中的任务）。"""
-    wanted = set(plan.task_names)
-    return [t for t in all_tasks if t.name in wanted]
+    """按计划中的执行顺序返回任务，不按任务列表的存储顺序。"""
+    by_name = {task.name: task for task in all_tasks}
+    return [by_name[name] for name in plan.task_names if name in by_name]
+
+
+def move_task_by_offset(task_names: list[str], name: str, offset: int) -> list[str]:
+    """把任务在计划中上移或下移一个位置，越界时保持原顺序。"""
+    names = list(task_names)
+    try:
+        index = names.index(name)
+    except ValueError:
+        return names
+    target = index + offset
+    if target < 0 or target >= len(names):
+        return names
+    names.pop(index)
+    names.insert(target, name)
+    return names
+
+
+def move_task_to_target(task_names: list[str], source: str, target: str) -> list[str]:
+    """拖拽排序：把 source 放到 target 当前位置（用于卡片间拖放）。"""
+    names = list(task_names)
+    if source not in names or target not in names or source == target:
+        return names
+    names.remove(source)
+    target_index = names.index(target)
+    names.insert(target_index, source)
+    return names
 
 
 def task_defaults(tasks: list[Task]) -> dict[tuple[str, str], TaskParam]:

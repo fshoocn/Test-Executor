@@ -36,8 +36,31 @@ class TestPlan:
     overrides: dict[str, dict[str, str]] = field(default_factory=dict)
     """单任务参数覆盖：{任务名: {"来源:名字": 值}}；留空或未设置则沿用批量值。"""
 
+    def needs_failure_action(self, task_name: str) -> bool:
+        """只有后面还有任务时，失败处理才有意义。"""
+        if len(self.task_names) <= 1:
+            return False
+        try:
+            index = self.task_names.index(task_name)
+        except ValueError:
+            return False
+        return index < len(self.task_names) - 1
+
+    def normalized_task_failure(self) -> dict[str, FailureAction]:
+        """只保留中间任务的失败处理；末任务和单任务计划不保存策略。"""
+        if len(self.task_names) <= 1:
+            return {}
+        relevant = set(self.task_names[:-1])
+        return {
+            name: action
+            for name, action in self.task_failure.items()
+            if name in relevant
+        }
+
     def failure_action(self, task_name: str) -> FailureAction:
-        """任务执行失败后的处理方案（未设置时默认停止后续测试）。"""
+        """任务执行失败后的方案；末任务或单任务计划统一不设置策略。"""
+        if not self.needs_failure_action(task_name):
+            return FailureAction.STOP
         return self.task_failure.get(task_name, FailureAction.STOP)
 
     def drop_task(self, name: str) -> bool:
@@ -52,6 +75,10 @@ class TestPlan:
         if name in self.overrides:
             del self.overrides[name]
             changed = True
+        normalized = self.normalized_task_failure()
+        if normalized != self.task_failure:
+            self.task_failure = normalized
+            changed = True
         return changed
 
     def rename_task(self, old: str, new: str) -> bool:
@@ -64,6 +91,10 @@ class TestPlan:
             self.task_failure[new] = self.task_failure.pop(old)
         if old in self.overrides:
             self.overrides[new] = self.overrides.pop(old)
+        normalized = self.normalized_task_failure()
+        if normalized != self.task_failure:
+            self.task_failure = normalized
+            changed = True
         return changed
 
     def drop_notify_channel(self, name: str) -> bool:
@@ -88,7 +119,8 @@ class TestPlan:
             "notify_channels": list(self.notify_channels),
             "params": [p.to_dict() for p in self.params],
             "task_failure": {
-                name: action.value for name, action in self.task_failure.items()
+                name: action.value
+                for name, action in self.normalized_task_failure().items()
             },
             "overrides": {t: dict(v) for t, v in self.overrides.items()},
         }
@@ -103,13 +135,13 @@ class TestPlan:
             except ValueError:
                 task_failure[name] = FailureAction.STOP
         if not task_failure and data.get("on_task_failure"):
-            # 兼容旧的计划级设置：应用到计划内所有任务
+            # 兼容旧的计划级设置：只应用到有后续任务的中间任务
             try:
                 legacy = FailureAction(data["on_task_failure"])
             except ValueError:
                 legacy = FailureAction.STOP
-            task_failure = {name: legacy for name in task_names}
-        return cls(
+            task_failure = {name: legacy for name in task_names[:-1]}
+        plan = cls(
             name=data.get("name", ""),
             description=data.get("description", ""),
             task_names=task_names,
@@ -121,3 +153,5 @@ class TestPlan:
                 for t, vals in (data.get("overrides") or {}).items()
             },
         )
+        plan.task_failure = plan.normalized_task_failure()
+        return plan

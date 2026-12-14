@@ -171,41 +171,332 @@ def _override_sections(draft, tasks, cb):
     return sections
 
 
+def _task_selection_ui(draft, tasks, cb):
+    """测试任务选择：可选任务卡片 + 有序执行卡片（拖拽/上下箭头）。"""
+    task_by_name = {task.name: task for task in tasks}
+
+    available_cards: list[ft.Control] = []
+    for task in tasks:
+        selected = task.name in draft.task_names
+        available_cards.append(
+            ft.Container(
+                content=ft.Row(
+                    [
+                        ft.Checkbox(
+                            value=selected,
+                            data=task.name,
+                            on_change=cb["task_toggle"],
+                        ),
+                        ft.Column(
+                            [
+                                ft.Text(
+                                    task.name,
+                                    size=14,
+                                    weight=ft.FontWeight.BOLD,
+                                    no_wrap=True,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                                ft.Text(
+                                    task.description or "暂无描述",
+                                    size=12,
+                                    color=ft.Colors.GREY,
+                                    no_wrap=True,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                                ft.Text(
+                                    task.script_name or "未关联脚本",
+                                    size=11,
+                                    color=ft.Colors.GREY,
+                                    no_wrap=True,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                            ],
+                            spacing=2,
+                            expand=True,
+                            tight=True,
+                        ),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                bgcolor=(
+                    ft.Colors.with_opacity(0.07, ft.Colors.BLUE)
+                    if selected
+                    else None
+                ),
+                border=ft.Border.all(
+                    1,
+                    ft.Colors.BLUE if selected else ft.Colors.GREY_300,
+                ),
+                border_radius=10,
+                padding=10,
+            )
+        )
+    if not available_cards:
+        available_cards.append(
+            ft.Container(
+                content=ft.Text("暂无任务，请先在任务页创建", color=ft.Colors.GREY),
+                alignment=ft.Alignment.CENTER,
+                padding=20,
+            )
+        )
+
+    selected_cards: list[ft.Control] = []
+    total = len(draft.task_names)
+    for position, name in enumerate(draft.task_names):
+        task = task_by_name.get(name)
+        missing = task is None
+        description = (
+            "任务已不存在或已被重命名"
+            if missing
+            else (task.description or "暂无描述")
+        )
+        script_name = "" if missing else (task.script_name or "未关联脚本")
+
+        move_controls: list[ft.Control] = []
+        can_move_up = position > 0
+        move_controls.append(
+            ft.Container(
+                content=ft.Icon(
+                    ft.Icons.ARROW_UPWARD,
+                    size=18,
+                    color=ft.Colors.BLUE if can_move_up else ft.Colors.GREY_400,
+                ),
+                width=32,
+                height=32,
+                border=ft.Border.all(
+                    1,
+                    ft.Colors.BLUE if can_move_up else ft.Colors.GREY_300,
+                ),
+                border_radius=7,
+                alignment=ft.Alignment.CENTER,
+                ink=can_move_up,
+                on_click=(
+                    (lambda e, n=name: cb["task_move"](n, -1))
+                    if can_move_up
+                    else None
+                ),
+            )
+        )
+        can_move_down = position < total - 1
+        move_controls.append(
+            ft.Container(
+                content=ft.Icon(
+                    ft.Icons.ARROW_DOWNWARD,
+                    size=18,
+                    color=ft.Colors.BLUE if can_move_down else ft.Colors.GREY_400,
+                ),
+                width=32,
+                height=32,
+                border=ft.Border.all(
+                    1,
+                    ft.Colors.BLUE if can_move_down else ft.Colors.GREY_300,
+                ),
+                border_radius=7,
+                alignment=ft.Alignment.CENTER,
+                ink=can_move_down,
+                on_click=(
+                    (lambda e, n=name: cb["task_move"](n, 1))
+                    if can_move_down
+                    else None
+                ),
+            )
+        )
+
+        card_controls: list[ft.Control] = [
+            ft.Container(
+                content=ft.Text(
+                    str(position + 1),
+                    size=13,
+                    weight=ft.FontWeight.BOLD,
+                    color=ft.Colors.WHITE,
+                ),
+                width=34,
+                height=34,
+                border_radius=17,
+                alignment=ft.Alignment.CENTER,
+                bgcolor=ft.Colors.RED if missing else ft.Colors.BLUE,
+            ),
+            ft.Column(
+                [
+                    ft.Text(
+                        name,
+                        size=14,
+                        weight=ft.FontWeight.BOLD,
+                        no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    ft.Text(
+                        description,
+                        size=12,
+                        color=ft.Colors.RED if missing else ft.Colors.GREY,
+                        no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    ft.Text(
+                        script_name,
+                        size=11,
+                        color=ft.Colors.GREY,
+                        no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=2,
+                expand=True,
+                tight=True,
+            ),
+            ft.Row(move_controls, spacing=6, tight=True),
+        ]
+        if draft.needs_failure_action(name):
+            card_controls.append(
+                ft.Dropdown(
+                    label="失败处理",
+                    value=draft.failure_action(name).value,
+                    options=FAILURE_OPTIONS,
+                    width=150,
+                    data=name,
+                    on_select=cb["task_failure"],
+                )
+            )
+
+        card = ft.Container(
+            content=ft.Row(
+                card_controls,
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            border=ft.Border.all(
+                1,
+                ft.Colors.RED if missing else ft.Colors.GREY_300,
+            ),
+            border_radius=10,
+            bgcolor=(
+                ft.Colors.with_opacity(0.04, ft.Colors.RED)
+                if missing
+                else ft.Colors.with_opacity(0.025, ft.Colors.BLUE)
+            ),
+            padding=10,
+        )
+        selected_cards.append(
+            ft.Draggable(
+                content=ft.DragTarget(
+                    content=card,
+                    group="plan-task-order",
+                    on_accept=lambda e, target=name: cb["task_drop"](
+                        str(getattr(e.src, "data", "") or ""),
+                        target,
+                    ),
+                ),
+                group="plan-task-order",
+                data=name,
+                content_when_dragging=ft.Container(
+                    height=58,
+                    border=ft.Border.all(
+                        1,
+                        ft.Colors.with_opacity(0.5, ft.Colors.BLUE),
+                    ),
+                    border_radius=10,
+                    bgcolor=ft.Colors.with_opacity(0.04, ft.Colors.BLUE),
+                ),
+            )
+        )
+
+    if not selected_cards:
+        selected_cards.append(
+            ft.Container(
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            "从左侧选择任务后，拖入此处的执行顺序",
+                            color=ft.Colors.GREY,
+                            text_align=ft.TextAlign.CENTER,
+                        ),
+                    ],
+                    spacing=6,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                alignment=ft.Alignment.CENTER,
+                expand=True,
+                padding=20,
+            )
+        )
+
+    available_panel = ft.Container(
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Text("可选任务", size=14, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            f"{len(tasks)} 项",
+                            size=12,
+                            color=ft.Colors.GREY,
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
+                ft.Column(
+                    available_cards,
+                    spacing=8,
+                    scroll=ft.ScrollMode.AUTO,
+                    height=244,
+                ),
+            ],
+            spacing=8,
+        ),
+        height=300,
+        border=ft.Border.all(1, ft.Colors.GREY_300),
+        border_radius=10,
+        padding=10,
+        bgcolor=ft.Colors.with_opacity(0.015, ft.Colors.GREY),
+        expand=True,
+    )
+
+    selected_panel = ft.Container(
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Text("执行顺序", size=14, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            f"{total} 项  ·  拖拽或上下箭头",
+                            size=12,
+                            color=ft.Colors.GREY,
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
+                ft.Column(
+                    selected_cards,
+                    spacing=8,
+                    scroll=ft.ScrollMode.AUTO,
+                    height=244,
+                ),
+            ],
+            spacing=8,
+        ),
+        height=300,
+        border=ft.Border.all(1, ft.Colors.GREY_300),
+        border_radius=10,
+        padding=10,
+        bgcolor=ft.Colors.with_opacity(0.015, ft.Colors.GREY),
+        expand=True,
+    )
+
+    return ft.Row(
+        [available_panel, selected_panel],
+        spacing=12,
+        vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        height=300,
+        expand=True,
+    )
+
+
 def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
     """新建/编辑测试计划的表单。"""
     param_rows = [
         _plan_param_row(i, p, defaults.get(p.key), cb) for i, p in enumerate(draft.params)
     ]
-
-    task_rows = []
-    for t in tasks:
-        row_controls = [
-            ft.Checkbox(
-                label=f"{t.name}（{t.description}）" if t.description else t.name,
-                value=t.name in draft.task_names,
-                data=t.name,
-                on_change=cb["task_toggle"],
-            )
-        ]
-        if t.name in draft.task_names:
-            # 选中的任务各自设置失败处理方案（同一任务在不同计划可不同）
-            row_controls.append(
-                ft.Dropdown(
-                    label="失败处理",
-                    value=draft.failure_action(t.name).value,
-                    options=FAILURE_OPTIONS,
-                    width=180,
-                    data=t.name,
-                    on_select=cb["task_failure"],
-                )
-            )
-        task_rows.append(
-            ft.Row(
-                row_controls,
-                spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-        )
 
     # 通知渠道（可多选；不勾选则执行完成后不发送通知）
     notify_rows = []
@@ -240,19 +531,10 @@ def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
                 ],
                 spacing=12,
             ),
-            section_title("测试任务（可多选）"),
-            ft.Container(
-                content=ft.Column(
-                    task_rows
-                    or [ft.Text("暂无任务，请先在任务页创建", color=ft.Colors.GREY)],
-                    spacing=4,
-                    scroll=ft.ScrollMode.AUTO,
-                ),
-                height=180,
-                border=ft.Border.all(1, ft.Colors.GREY_300),
-                border_radius=8,
-                padding=10,
+            section_title(
+                f"测试任务（可多选，已选择 {len(draft.task_names)} 项）"
             ),
+            _task_selection_ui(draft, tasks, cb),
             section_title("通知渠道（可多选）"),
             ft.Container(
                 content=ft.Column(
@@ -306,6 +588,10 @@ def PlanView():
         plan = plans[index]
         set_draft_index(index)
         set_show_errors(False)
+        plan = replace(
+            plan,
+            task_failure=plan.normalized_task_failure(),
+        )
         merged = plan_service.plan_params(plan, plan_service.plan_tasks(plan, tasks))
         set_draft(
             replace(
@@ -334,6 +620,8 @@ def PlanView():
                 if t in draft.task_names
             },
         )
+        plan.task_names = list(dict.fromkeys(plan.task_names))
+        plan.task_failure = plan.normalized_task_failure()
         if draft_index is None:
             plan_store.add_plan(plan)
         else:
@@ -387,27 +675,53 @@ def PlanView():
     def on_field(field, e):
         set_draft(replace(draft, **{field: e.control.value or ""}))
 
-    def on_task_toggle(e):
-        names = set(draft.task_names)
-        policies = dict(draft.task_failure)
-        if e.control.value:
-            names.add(e.control.data)
-        else:
-            names.discard(e.control.data)
-            policies.pop(e.control.data, None)  # 取消勾选时清掉其失败处理设置
-        new_draft = replace(draft, task_names=sorted(names), task_failure=policies)
-        # 任务变化后按名字合并环境变量（同名只留一份，任务默认值+已填写值）
+    def apply_task_names(names, policies=None):
+        names = list(dict.fromkeys(names))
+        policies = dict(draft.task_failure if policies is None else policies)
+        new_draft = replace(draft, task_names=names, task_failure=policies)
+        new_draft.task_failure = new_draft.normalized_task_failure()
+        selected = set(names)
         new_draft = replace(
             new_draft,
             params=plan_service.plan_params(
-                new_draft, plan_service.plan_tasks(new_draft, tasks)
+                new_draft,
+                plan_service.plan_tasks(new_draft, tasks),
             ),
-        )
-        new_draft = replace(
-            new_draft,
-            overrides={t: v for t, v in new_draft.overrides.items() if t in names},
+            overrides={
+                name: values
+                for name, values in new_draft.overrides.items()
+                if name in selected
+            },
         )
         set_draft(new_draft)
+
+    def on_task_toggle(e):
+        names = list(draft.task_names)
+        policies = dict(draft.task_failure)
+        if e.control.value:
+            if e.control.data not in names:
+                names.append(e.control.data)
+        else:
+            if e.control.data in names:
+                names.remove(e.control.data)
+            policies.pop(e.control.data, None)  # 取消勾选时清掉其失败处理设置
+        apply_task_names(names, policies)
+
+    def on_task_move(name, offset):
+        names = plan_service.move_task_by_offset(
+            draft.task_names,
+            name,
+            offset,
+        )
+        apply_task_names(names)
+
+    def on_task_drop(source, target):
+        names = plan_service.move_task_to_target(
+            draft.task_names,
+            source,
+            target,
+        )
+        apply_task_names(names)
 
     def on_override(task_name, pid, value):
         overrides = {t: dict(v) for t, v in draft.overrides.items()}
@@ -436,7 +750,9 @@ def PlanView():
     def on_task_failure(e):
         policies = dict(draft.task_failure)
         policies[e.control.data] = FailureAction(e.control.value)
-        set_draft(replace(draft, task_failure=policies))
+        new_draft = replace(draft, task_failure=policies)
+        new_draft.task_failure = new_draft.normalized_task_failure()
+        set_draft(new_draft)
 
     def on_notify_toggle(e):
         names = set(draft.notify_channels)
@@ -485,6 +801,8 @@ def PlanView():
     cb = {
         "field": on_field,
         "task_toggle": on_task_toggle,
+        "task_move": on_task_move,
+        "task_drop": on_task_drop,
         "notify_toggle": on_notify_toggle,
         "param_change": on_param_change,
         "param_change_dropdown": on_param_change_dropdown,
