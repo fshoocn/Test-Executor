@@ -11,6 +11,7 @@ from services.template_engine import TemplateError
 
 def _sample_run() -> PlanRun:
     return PlanRun(
+        run_id="1734177206123",
         plan_name="冒烟计划",
         started_at="2026-12-09 10:00:00",
         finished_at="2026-12-09 10:05:00",
@@ -25,6 +26,8 @@ def _sample_run() -> PlanRun:
 
 def test_build_context_contains_result_time_and_fail_count():
     ctx = notify_service.build_context(_sample_run())
+    assert ctx["run_id"] == "1734177206123"
+    assert ctx["notify_type"] == "summary"
     assert ctx["plan_name"] == "冒烟计划"
     assert ctx["status"] == "failed"
     assert ctx["status_text"] == "失败"
@@ -48,11 +51,10 @@ def test_render_template_with_condition_and_loop():
 
 
 def test_build_task_context_contains_task_level_result():
-    ctx = notify_service.build_task_context(
-        _sample_run(),
-        _sample_run().tasks[1],
-    )
+    run = _sample_run()
+    ctx = notify_service.build_task_context(run, run.tasks[1])
     assert ctx["notify_type"] == "task"
+    assert ctx["run_id"] == "1734177206123"
     assert ctx["task_name"] == "T2"
     assert ctx["status"] == "failed"
     assert ctx["status_text"] == "失败"
@@ -60,6 +62,28 @@ def test_build_task_context_contains_task_level_result():
     assert ctx["passed"] == 2
     assert ctx["failed"] == 2
     assert ctx["message"] == "失败明细: c1(FAIL), c2(FAIL)"
+
+
+def test_build_start_context_contains_plan_start_fields():
+    ctx = notify_service.build_start_context(
+        PlanRun(
+            run_id="1734177206123",
+            plan_name="冒烟计划",
+            started_at="2026-12-09 10:00:00",
+            status=RunStatus.RUNNING,
+            tasks=[
+                TaskResult(name="T1", status=RunStatus.PENDING),
+                TaskResult(name="T2", status=RunStatus.PENDING),
+            ],
+        )
+    )
+
+    assert ctx["notify_type"] == "start"
+    assert ctx["run_id"] == "1734177206123"
+    assert ctx["status"] == "running"
+    assert ctx["status_text"] == "开始执行"
+    assert ctx["task_count"] == 2
+    assert [task["name"] for task in ctx["tasks"]] == ["T1", "T2"]
 
 
 def test_notify_run_dispatches_to_selected_channels(monkeypatch):
@@ -106,12 +130,41 @@ def test_notify_run_uses_plan_summary_template(monkeypatch):
     count = notify_service.notify_run(
         _sample_run(),
         ["飞书"],
-        template="汇总：{{ plan_name }} / {{ status_text }}",
+        template="汇总：{{ plan_name }} / {{ status_text }} / {{ run_id }}",
         log=lambda line: None,
     )
 
     assert count == 1
-    assert sent == ["汇总：冒烟计划 / 失败"]
+    assert sent == ["汇总：冒烟计划 / 失败 / 1734177206123"]
+
+
+def test_notify_start_uses_plan_start_template(monkeypatch):
+    sent = []
+
+    class FakeNotifier:
+        def send(self, channel, text):
+            sent.append(text)
+
+    channels = [NotificationChannel(name="飞书", enabled=True)]
+    monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
+    monkeypatch.setattr(notifiers, "create_notifier", lambda ch: FakeNotifier())
+    run = PlanRun(
+        run_id="1734177206123",
+        plan_name="冒烟计划",
+        started_at="2026-12-09 10:00:00",
+        status=RunStatus.RUNNING,
+        tasks=[TaskResult(name="T1", status=RunStatus.PENDING)],
+    )
+
+    count = notify_service.notify_start(
+        run,
+        channel_names=["飞书"],
+        template="开始：{{ plan_name }} / {{ run_id }} / {{ task_count }}",
+        log=lambda line: None,
+    )
+
+    assert count == 1
+    assert sent == ["开始：冒烟计划 / 1734177206123 / 1"]
 
 
 def test_notify_task_uses_plan_task_template(monkeypatch):
@@ -130,12 +183,12 @@ def test_notify_task_uses_plan_task_template(monkeypatch):
         run,
         run.tasks[1],
         channel_names=["飞书"],
-        template="任务：{{ task_name }} / {{ status_text }} / {{ failed }}",
+        template="任务：{{ task_name }} / {{ status_text }} / {{ failed }} / {{ run_id }}",
         log=lambda line: None,
     )
 
     assert count == 1
-    assert sent == ["任务：T2 / 失败 / 2"]
+    assert sent == ["任务：T2 / 失败 / 2 / 1734177206123"]
 
 
 def test_notify_run_skips_when_no_channel_selected(monkeypatch):

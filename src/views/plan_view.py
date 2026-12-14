@@ -15,11 +15,11 @@ from models import (
     TestPlan,
 )
 from services import (
+    notify_service,
     notify_store,
     plan_runner,
     plan_service,
     plan_store,
-    notify_service,
     python_runtime,
     run_store,
     task_store,
@@ -43,46 +43,50 @@ FAILURE_OPTIONS = [
 
 NOTIFY_MODE_OPTIONS = [
     ft.dropdown.Option(
-        key=NotificationMode.PLAN_END.value,
-        text="测试计划结束后发送一次汇总通知",
-        content=ft.Text(
-            "测试计划结束后发送一次汇总通知",
-            size=13,
-            weight=ft.FontWeight.W_400,
-            no_wrap=True,
-        ),
-        style=ft.ButtonStyle(
-            text_style=ft.TextStyle(
-                size=13,
-                weight=ft.FontWeight.W_400,
-            )
-        ),
+        key=NotificationMode.PLAN_START.value,
+        text="测试开始前发送通知",
     ),
     ft.dropdown.Option(
-        key=NotificationMode.TASK_AND_PLAN.value,
-        text="每个测试任务结束后发送一次，再发送计划汇总",
-        content=ft.Text(
-            "每个测试任务结束后发送一次，再发送计划汇总",
-            size=13,
-            weight=ft.FontWeight.W_400,
-            no_wrap=True,
-        ),
-        style=ft.ButtonStyle(
-            text_style=ft.TextStyle(
-                size=13,
-                weight=ft.FontWeight.W_400,
-            )
-        ),
+        key=NotificationMode.TASK_END.value,
+        text="每个测试任务结束后发送通知",
+    ),
+    ft.dropdown.Option(
+        key=NotificationMode.PLAN_END.value,
+        text="测试计划结束后发送一次汇总通知",
     ),
 ]
 
 NOTIFY_TEMPLATE_HELP = """\
 通知模板语法：
 {{ 变量名 }}：插入变量值
+{{ 变量名 | default('默认值') }}：变量为空时使用默认值
+{{ 变量名 | lower }}：转小写
+{{ 变量名 | upper }}：转大写
+{{ 列表变量 | length }}：取列表或集合长度
 {% if 条件 %}...{% else %}...{% endif %}：条件判断
+{% if 条件 %}...{% elif 条件 %}...{% else %}...{% endif %}：多分支判断
 {% for t in tasks %}...{% endfor %}：循环任务
+{% for t in tasks %}...{% empty %}没有任务{% endfor %}：空列表分支
+{% for i in [1, 2, 3, 4, 5] %}...{% endfor %}：固定次数循环
+循环变量：{{ loop.index }}（从1）、{{ loop.index0 }}（从0）、{{ loop.first }}、{{ loop.last }}
+
+表达式语法：
+比较：== != > >= < <=
+逻辑：and / or / not
+成员：in / not in
+算术：+ - * / // %（加、减、乘、除、整除、取余）
+括号：{{ (passed + failed) * 2 }}
+三元表达式：{{ '通过' if failed == 0 else '失败' }}
+下标与属性：{{ tasks[0].name }}、{{ task['name'] }}
+字面量：字符串、数字、true、false、none、[列表]、(元组)、{'键': '值'}
+
+不支持：
+不支持 range(...)、函数调用、自定义方法调用、赋值语句、while 循环
+不支持以下划线开头的私有或魔术属性
+不支持函数调用表达式；过滤器是唯一可用管道语法
 
 汇总模板（计划结束）可用变量：
+run_id：本次计划执行的唯一 13 位毫秒时间戳，可用作通知去重或区分批次
 notify_type = summary
 status / status_text：计划状态（passed / failed / stopped / skipped / 中文）
 plan_name：计划名称
@@ -97,8 +101,24 @@ tasks：任务列表，循环变量 t 可用
   t.total / t.passed / t.failed
   t.duration / t.message
   t.report_path / t.log_dir
+  下标写法：tasks[i].name / tasks[i].report_path / tasks[i].log_dir
+
+测试开始模板（测试开始前）可用变量：
+run_id：本次计划执行的唯一 13 位毫秒时间戳
+notify_type = start
+status / status_text：开始状态（running / 开始执行）
+plan_name：计划名称
+started_at：测试开始时间
+finished_at：开始通知时为空
+duration：开始阶段为 0
+task_count：待执行任务数量
+total / passed / failed：开始阶段均为 0
+tasks：待执行任务列表，循环变量 t 可用
+  t.name / t.status / t.status_text
+  t.total / t.passed / t.failed / t.duration / t.message
 
 逐任务模板（任务结束）可用变量：
+run_id：本次计划执行的唯一 13 位毫秒时间戳，可用作通知去重或区分批次
 notify_type = task
 task_name / name：当前任务名
 status / status_text：任务状态
@@ -110,11 +130,13 @@ total / passed / failed：当前任务用例统计
 message：任务执行说明
 report_path / log_dir：任务报告和日志产物
 task：当前任务对象（含 name/status/status_text/total/passed/failed/duration/message/report_path/log_dir）
+tasks：仅包含当前任务的任务列表
 
 示例：
-汇总：{{ plan_name }} 状态 {{ status_text }}，通过 {{ passed }} 条
-逐任务：任务 {{ task_name }}：{{ status_text }}，失败 {{ failed }} 条
-循环：{% for t in tasks %}{% if t.failed > 0 %}{{ t.name }}失败{{ t.failed }}条{% endif %}{% endfor %}"""
+汇总：{{ plan_name }} [{{ run_id }}]：{{ status_text }}，通过 {{ passed }} 条
+逐任务：任务 {{ task_name }} [{{ run_id }}]：{{ status_text }}，失败 {{ failed }} 条
+固定循环：{% for i in [1, 2, 3] %}第 {{ i }} 项{% endfor %}
+失败任务：{% for t in tasks %}{% if t.failed > 0 %}{{ t.name }}失败{{ t.failed }}条{% endif %}{% endfor %}"""
 
 _SOURCE_LABELS = {ParamSource.ENV: "环境变量", ParamSource.OPTION: "pytest 选项"}
 
@@ -604,67 +626,79 @@ def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
 
     notification_controls: list[ft.Control] = []
     if notification_templates_visible(draft, channels):
-        notification_controls = [
-            ft.Dropdown(
-                label="通知模式",
-                value=draft.notify_mode.value,
-                options=NOTIFY_MODE_OPTIONS,
-                text_size=13,
-                text_style=ft.TextStyle(
-                    size=13,
-                    weight=ft.FontWeight.W_400,
-                ),
-                expand=True,
-                on_select=cb["notify_mode"],
-            ),
-            ft.Container(
-                content=ft.Column(
-                    [
-                        ft.Text("汇总通知模板", size=14, weight=ft.FontWeight.BOLD),
-                        ft.TextField(
-                            value=draft.plan_template,
-                            multiline=True,
-                            min_lines=7,
-                            max_lines=12,
-                            on_change=cb["plan_template"],
-                            expand=True,
-                        ),
-                    ],
-                    spacing=6,
-                ),
-                expand=True,
-            ),
+        mode_labels = {
+            NotificationMode.PLAN_START: "测试开始前",
+            NotificationMode.TASK_END: "任务结束后",
+            NotificationMode.PLAN_END: "计划结束后",
+        }
+        selected_modes = [
+            mode_labels[mode]
+            for mode in (
+                NotificationMode.PLAN_START,
+                NotificationMode.TASK_END,
+                NotificationMode.PLAN_END,
+            )
+            if mode in draft.notify_modes
         ]
-        if draft.notify_mode == NotificationMode.TASK_AND_PLAN:
-            notification_controls.append(
-                ft.Container(
-                    content=ft.Column(
-                        [
-                            ft.Text("逐任务通知模板", size=14, weight=ft.FontWeight.BOLD),
-                            ft.TextField(
-                                value=draft.task_template,
-                                multiline=True,
-                                min_lines=7,
-                                max_lines=12,
-                                on_change=cb["task_template"],
-                                expand=True,
+        mode_summary = "、".join(selected_modes) if selected_modes else "未选择通知模式"
+        notification_controls = [
+            ft.Row(
+                [
+                    ft.PopupMenuButton(
+                        content=ft.Container(
+                            content=ft.Row(
+                                [
+                                    ft.Icon(ft.Icons.NOTIFICATIONS_NONE, size=18),
+                                    ft.Column(
+                                        [
+                                            ft.Text(
+                                                "通知模式",
+                                                size=12,
+                                                color=ft.Colors.GREY,
+                                            ),
+                                            ft.Text(
+                                                mode_summary,
+                                                size=13,
+                                                weight=ft.FontWeight.W_400,
+                                            ),
+                                        ],
+                                        spacing=1,
+                                        tight=True,
+                                    ),
+                                ],
+                                spacing=8,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
+                            border=ft.Border.all(1, ft.Colors.GREY_400),
+                            border_radius=8,
+                            padding=10,
+                            width=360,
+                        ),
+                        menu_position=ft.PopupMenuPosition.UNDER,
+                        items=[
+                            ft.PopupMenuItem(
+                                content=option.text,
+                                checked=NotificationMode(option.key) in draft.notify_modes,
+                                data=option.key,
+                                on_click=cb["notify_mode_toggle"],
+                                label_text_style=ft.TextStyle(
+                                    size=13,
+                                    weight=ft.FontWeight.W_400,
+                                ),
+                            )
+                            for option in NOTIFY_MODE_OPTIONS
                         ],
-                        spacing=6,
                     ),
-                    expand=True,
-                )
+                    btn(
+                        "通知模板配置",
+                        cb["open_notification_templates"],
+                        primary=False,
+                    ),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
-        notification_controls.append(
-            ft.Container(
-                content=ft.Text(
-                    "点击标题后的 ? 图标可查看模板变量与用法",
-                    size=12,
-                    color=ft.Colors.GREY,
-                ),
-                padding=ft.Padding(top=4, bottom=4),
-            )
-        )
+        ]
 
     return ft.Column(
         [
@@ -708,7 +742,7 @@ def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
                 [
                     ft.Row(
                         [
-                            section_title("通知模板"),
+                            section_title("通知模式与模板"),
                             ft.IconButton(
                                 icon=ft.Icons.HELP_OUTLINE,
                                 icon_size=18,
@@ -791,21 +825,36 @@ def PlanView():
             set_show_errors(True)  # 必填项未填写：显示错误提示
             return
         if notification_templates_visible(draft, channels):
-            if not draft.plan_template.strip():
+            if (
+                draft.has_notify_mode(NotificationMode.PLAN_END)
+                and not draft.plan_template.strip()
+            ):
                 show_message("汇总通知模板不能为空", title="保存失败")
                 return
             if (
-                draft.notify_mode == NotificationMode.TASK_AND_PLAN
+                draft.has_notify_mode(NotificationMode.TASK_END)
                 and not draft.task_template.strip()
             ):
                 show_message("逐任务通知模板不能为空", title="保存失败")
                 return
+            if (
+                draft.has_notify_mode(NotificationMode.PLAN_START)
+                and not draft.start_template.strip()
+            ):
+                show_message("测试开始通知模板不能为空", title="保存失败")
+                return
             try:
-                notify_service.render_template(
-                    draft.plan_template,
-                    notify_service.sample_context(),
-                )
-                if draft.notify_mode == NotificationMode.TASK_AND_PLAN:
+                if draft.has_notify_mode(NotificationMode.PLAN_START):
+                    notify_service.render_template(
+                        draft.start_template,
+                        notify_service.sample_start_context(),
+                    )
+                if draft.has_notify_mode(NotificationMode.PLAN_END):
+                    notify_service.render_template(
+                        draft.plan_template,
+                        notify_service.sample_context(),
+                    )
+                if draft.has_notify_mode(NotificationMode.TASK_END):
                     notify_service.render_template(
                         draft.task_template,
                         notify_service.sample_task_context(),
@@ -964,19 +1013,238 @@ def PlanView():
             names.discard(e.control.data)
         set_draft(replace(draft, notify_channels=sorted(names)))
 
-    def on_notify_mode(e):
+    def on_notify_mode_toggle(e):
+        mode = NotificationMode(e.control.data)
+        modes = list(draft.notify_modes)
+        if mode in modes:
+            modes.remove(mode)
+        else:
+            modes.append(mode)
+        order = (
+            NotificationMode.PLAN_START,
+            NotificationMode.TASK_END,
+            NotificationMode.PLAN_END,
+        )
         set_draft(
             replace(
                 draft,
-                notify_mode=NotificationMode(e.control.value),
+                notify_modes=[item for item in order if item in modes],
             )
         )
 
-    def on_plan_template(e):
-        set_draft(replace(draft, plan_template=e.control.value or ""))
+    def on_notify_mode_toggle(e):
+        mode = NotificationMode(e.control.data)
+        modes = list(draft.notify_modes)
+        if mode in modes:
+            modes.remove(mode)
+        else:
+            modes.append(mode)
+        order = (
+            NotificationMode.PLAN_START,
+            NotificationMode.TASK_END,
+            NotificationMode.PLAN_END,
+        )
+        set_draft(
+            replace(
+                draft,
+                notify_modes=[item for item in order if item in modes],
+            )
+        )
 
-    def on_task_template(e):
-        set_draft(replace(draft, task_template=e.control.value or ""))
+    def open_notification_templates(e):
+        dialog_modes = set(draft.notify_modes)
+        dialog_start_template = draft.start_template
+        dialog_task_template = draft.task_template
+        dialog_plan_template = draft.plan_template
+
+        def close(_=None):
+            ft.context.page.pop_dialog()
+
+        def show_dialog():
+            controls: list[ft.Control] = [
+                ft.Text(
+                    "勾选需要的通知时机；未勾选的模板不会发送。",
+                    size=12,
+                    color=ft.Colors.GREY,
+                ),
+                ft.Checkbox(
+                    label="测试开始前发送通知",
+                    value=NotificationMode.PLAN_START in dialog_modes,
+                    data=NotificationMode.PLAN_START.value,
+                    on_change=on_dialog_mode_toggle,
+                ),
+                ft.Checkbox(
+                    label="每个测试任务结束后发送通知",
+                    value=NotificationMode.TASK_END in dialog_modes,
+                    data=NotificationMode.TASK_END.value,
+                    on_change=on_dialog_mode_toggle,
+                ),
+                ft.Checkbox(
+                    label="测试计划结束后发送汇总通知",
+                    value=NotificationMode.PLAN_END in dialog_modes,
+                    data=NotificationMode.PLAN_END.value,
+                    on_change=on_dialog_mode_toggle,
+                ),
+            ]
+
+            if NotificationMode.PLAN_START in dialog_modes:
+                controls.append(
+                    ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Text("测试开始通知模板", size=14, weight=ft.FontWeight.BOLD),
+                                ft.TextField(
+                                    value=dialog_start_template,
+                                    multiline=True,
+                                    min_lines=7,
+                                    max_lines=12,
+                                    on_change=lambda event: set_dialog_start_template(
+                                        event.control.value or ""
+                                    ),
+                                    expand=True,
+                                ),
+                            ],
+                            spacing=6,
+                        ),
+                        expand=True,
+                    )
+                )
+            if NotificationMode.TASK_END in dialog_modes:
+                controls.append(
+                    ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Text("逐任务通知模板", size=14, weight=ft.FontWeight.BOLD),
+                                ft.TextField(
+                                    value=dialog_task_template,
+                                    multiline=True,
+                                    min_lines=7,
+                                    max_lines=12,
+                                    on_change=lambda event: set_dialog_task_template(
+                                        event.control.value or ""
+                                    ),
+                                    expand=True,
+                                ),
+                            ],
+                            spacing=6,
+                        ),
+                        expand=True,
+                    )
+                )
+            if NotificationMode.PLAN_END in dialog_modes:
+                controls.append(
+                    ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Text("计划汇总通知模板", size=14, weight=ft.FontWeight.BOLD),
+                                ft.TextField(
+                                    value=dialog_plan_template,
+                                    multiline=True,
+                                    min_lines=7,
+                                    max_lines=12,
+                                    on_change=lambda event: set_dialog_plan_template(
+                                        event.control.value or ""
+                                    ),
+                                    expand=True,
+                                ),
+                            ],
+                            spacing=6,
+                        ),
+                        expand=True,
+                    )
+                )
+
+            ft.context.page.show_dialog(
+                ft.AlertDialog(
+                    modal=True,
+                    title=ft.Row(
+                        [
+                            ft.Text("通知模板配置", size=18, weight=ft.FontWeight.BOLD),
+                            ft.IconButton(
+                                icon=ft.Icons.HELP_OUTLINE,
+                                icon_size=18,
+                                tooltip="查看模板变量与用法",
+                                on_click=lambda event: show_template_help(),
+                            ),
+                        ],
+                        spacing=6,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    content=ft.Column(
+                        controls,
+                        width=760,
+                        scroll=ft.ScrollMode.AUTO,
+                        spacing=10,
+                        tight=True,
+                    ),
+                    actions=[
+                        btn("保存", save_dialog, primary=True),
+                        btn("取消", close),
+                    ],
+                )
+            )
+
+        def set_dialog_start_template(value):
+            nonlocal dialog_start_template
+            dialog_start_template = value
+
+        def set_dialog_task_template(value):
+            nonlocal dialog_task_template
+            dialog_task_template = value
+
+        def set_dialog_plan_template(value):
+            nonlocal dialog_plan_template
+            dialog_plan_template = value
+
+        def on_dialog_mode_toggle(event):
+            mode = NotificationMode(event.control.data)
+            if event.control.value:
+                dialog_modes.add(mode)
+            else:
+                dialog_modes.discard(mode)
+            ft.context.page.pop_dialog()
+            show_dialog()
+
+        def show_template_help(_=None):
+            ft.context.page.show_dialog(
+                ft.AlertDialog(
+                    modal=True,
+                    title=ft.Text("通知模板变量与用法"),
+                    content=ft.Column(
+                        [
+                            ft.Text(
+                                NOTIFY_TEMPLATE_HELP,
+                                selectable=True,
+                                size=12,
+                            )
+                        ],
+                        width=620,
+                        scroll=ft.ScrollMode.AUTO,
+                        tight=True,
+                    ),
+                    actions=[btn("关闭", close, primary=True)],
+                )
+            )
+
+        def save_dialog(_=None):
+            order = (
+                NotificationMode.PLAN_START,
+                NotificationMode.TASK_END,
+                NotificationMode.PLAN_END,
+            )
+            modes = [mode for mode in order if mode in dialog_modes]
+            set_draft(
+                replace(
+                    draft,
+                    notify_modes=modes,
+                    start_template=dialog_start_template,
+                    task_template=dialog_task_template,
+                    plan_template=dialog_plan_template,
+                )
+            )
+            close()
+
+        show_dialog()
 
     def on_notify_template_help(e):
         def close(_=None):
@@ -1044,9 +1312,8 @@ def PlanView():
         "task_move": on_task_move,
         "task_drop": on_task_drop,
         "notify_toggle": on_notify_toggle,
-        "notify_mode": on_notify_mode,
-        "plan_template": on_plan_template,
-        "task_template": on_task_template,
+        "notify_mode_toggle": on_notify_mode_toggle,
+        "open_notification_templates": open_notification_templates,
         "notify_template_help": on_notify_template_help,
         "param_change": on_param_change,
         "param_change_dropdown": on_param_change_dropdown,

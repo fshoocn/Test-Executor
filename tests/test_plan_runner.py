@@ -1,6 +1,7 @@
 """计划执行器的测试：失败处理策略、缺失任务、取消、pytest 真实执行、结果模型。"""
 
 from pathlib import Path
+import re
 
 import pytest
 
@@ -47,6 +48,7 @@ def _run_sync(plan, tasks, monkeypatch, fake):
 
 def test_result_round_trip():
     run = PlanRun(
+        run_id="1734177206123",
         plan_name="P",
         started_at="2026-01-01T00:00:00",
         status=RunStatus.FAILED,
@@ -54,6 +56,16 @@ def test_result_round_trip():
         logs=["line1"],
     )
     assert PlanRun.from_dict(run.to_dict()) == run
+
+
+def test_plan_run_gets_unique_millisecond_id():
+    """每次创建 PlanRun 都分配独立的毫秒执行 ID。"""
+    first = PlanRun(plan_name="P")
+    second = PlanRun(plan_name="P")
+
+    assert first.run_id != second.run_id
+    assert re.fullmatch(r"\d{13}", first.run_id)
+    assert re.fullmatch(r"\d{13}", second.run_id)
 
 
 def test_stop_policy_skips_remaining(tmp_path, monkeypatch):
@@ -105,8 +117,8 @@ def test_continue_policy_runs_all(tmp_path, monkeypatch):
     assert run.status == RunStatus.FAILED  # 含失败任务
 
 
-def test_task_and_plan_notification_mode_sends_task_then_summary(tmp_path, monkeypatch):
-    """逐任务模式：每个实际执行任务发送一次，计划结束再发送汇总。"""
+def test_combined_task_and_plan_notifications(tmp_path, monkeypatch):
+    """任务结束与计划结束组合：逐任务发送后，再发送汇总。"""
     _fresh_store(tmp_path, monkeypatch)
 
     task_notifications = []
@@ -135,7 +147,11 @@ def test_task_and_plan_notification_mode_sends_task_then_summary(tmp_path, monke
         name="P",
         task_names=["T1", "T2"],
         notify_channels=["飞书"],
-        notify_mode=NotificationMode.TASK_AND_PLAN,
+        notify_modes=[
+            NotificationMode.TASK_END,
+            NotificationMode.PLAN_END,
+        ],
+        start_template="开始模板",
         plan_template="汇总模板",
         task_template="任务模板",
     )
@@ -149,8 +165,8 @@ def test_task_and_plan_notification_mode_sends_task_then_summary(tmp_path, monke
     assert summary_notifications == [("P", ["飞书"], "汇总模板")]
 
 
-def test_plan_end_notification_mode_does_not_send_task_notifications(tmp_path, monkeypatch):
-    """仅计划汇总模式不调用逐任务通知。"""
+def test_plan_end_notification_does_not_send_task_notifications(tmp_path, monkeypatch):
+    """仅启用计划结束通知时不调用逐任务通知。"""
     _fresh_store(tmp_path, monkeypatch)
     task_calls = []
     summary_calls = []
@@ -174,7 +190,8 @@ def test_plan_end_notification_mode_does_not_send_task_notifications(tmp_path, m
         name="P",
         task_names=["T1"],
         notify_channels=["飞书"],
-        notify_mode=NotificationMode.PLAN_END,
+        notify_modes=[NotificationMode.PLAN_END],
+        start_template="开始模板",
         plan_template="汇总模板",
         task_template="不会使用的任务模板",
     )
@@ -183,6 +200,39 @@ def test_plan_end_notification_mode_does_not_send_task_notifications(tmp_path, m
     assert task_calls == []
     assert summary_calls == ["汇总模板"]
     assert run.status == RunStatus.PASSED
+
+
+def test_plan_start_notification_is_sent_before_tasks(tmp_path, monkeypatch):
+    """测试开始模式在第一个任务执行前发送一次通知。"""
+    _fresh_store(tmp_path, monkeypatch)
+    events = []
+
+    def fake_execute(task, params, log):
+        events.append(("task", task.name))
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    def fake_start_notify(run, channel_names=None, template=None, log=None):
+        events.append(("start", run.plan_name))
+        return 1
+
+    monkeypatch.setattr(plan_runner, "_execute_task", fake_execute)
+    monkeypatch.setattr(plan_runner.notify_service, "notify_start", fake_start_notify)
+    monkeypatch.setattr(
+        plan_runner.notify_service,
+        "notify_run",
+        lambda *args, **kwargs: 0,
+    )
+
+    plan = TestPlan(
+        name="P",
+        task_names=["T1"],
+        notify_channels=["飞书"],
+        notify_modes=[NotificationMode.PLAN_START],
+        start_template="开始模板",
+    )
+    _run_sync(plan, [Task(name="T1")], monkeypatch, fake_execute)
+
+    assert events == [("start", "P"), ("task", "T1")]
 
 
 def _make_pytest_folder(tmp_path: Path) -> Path:

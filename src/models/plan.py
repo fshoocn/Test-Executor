@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
-from .notification import DEFAULT_PLAN_TEMPLATE, DEFAULT_TASK_TEMPLATE
+from .notification import (
+    DEFAULT_PLAN_TEMPLATE,
+    DEFAULT_START_TEMPLATE,
+    DEFAULT_TASK_TEMPLATE,
+)
 from .task import TaskParam
 
 
@@ -19,8 +23,9 @@ class FailureAction(str, Enum):
 class NotificationMode(str, Enum):
     """测试计划通知发送模式。"""
 
+    PLAN_START = "plan_start"
+    TASK_END = "task_end"
     PLAN_END = "plan_end"
-    TASK_AND_PLAN = "task_and_plan"
 
 
 @dataclass
@@ -38,8 +43,12 @@ class TestPlan:
     task_names: list[str] = field(default_factory=list)  # 包含的测试任务（按名字引用）
     notify_channels: list[str] = field(default_factory=list)
     """执行完成后要通知的通知渠道（按名字引用，可多选；不勾选则不发送通知）。"""
-    notify_mode: NotificationMode = NotificationMode.PLAN_END
-    """通知发送模式：计划结束汇总，或逐任务 + 计划汇总。"""
+    notify_modes: list[NotificationMode] = field(
+        default_factory=lambda: [NotificationMode.PLAN_END]
+    )
+    """通知发送模式组合：测试开始前、任务结束后、计划结束后，可任意组合。"""
+    start_template: str = DEFAULT_START_TEMPLATE
+    """测试开始通知模板。"""
     plan_template: str = DEFAULT_PLAN_TEMPLATE
     """测试计划汇总通知模板。"""
     task_template: str = DEFAULT_TASK_TEMPLATE
@@ -49,6 +58,10 @@ class TestPlan:
     """按任务名记录失败处理方案（未设置的任务默认失败即停）。"""
     overrides: dict[str, dict[str, str]] = field(default_factory=dict)
     """单任务参数覆盖：{任务名: {"来源:名字": 值}}；留空或未设置则沿用批量值。"""
+
+    def has_notify_mode(self, mode: NotificationMode) -> bool:
+        """判断计划是否启用指定通知时机。"""
+        return mode in self.notify_modes
 
     def needs_failure_action(self, task_name: str) -> bool:
         """只有后面还有任务时，失败处理才有意义。"""
@@ -131,7 +144,8 @@ class TestPlan:
             "description": self.description,
             "task_names": list(self.task_names),
             "notify_channels": list(self.notify_channels),
-            "notify_mode": self.notify_mode.value,
+            "notify_modes": [mode.value for mode in self.notify_modes],
+            "start_template": self.start_template,
             "plan_template": self.plan_template,
             "task_template": self.task_template,
             "params": [p.to_dict() for p in self.params],
@@ -151,13 +165,17 @@ class TestPlan:
                 task_failure[name] = FailureAction(action)
             except ValueError:
                 task_failure[name] = FailureAction.STOP
-        notify_mode = NotificationMode(data["notify_mode"])
+        notify_modes = [
+            NotificationMode(mode)
+            for mode in data["notify_modes"]
+        ]
         plan = cls(
             name=data.get("name", ""),
             description=data.get("description", ""),
             task_names=task_names,
             notify_channels=list(data.get("notify_channels", [])),
-            notify_mode=notify_mode,
+            notify_modes=notify_modes,
+            start_template=data["start_template"],
             plan_template=data["plan_template"],
             task_template=data["task_template"],
             params=[TaskParam.from_dict(p) for p in data.get("params", [])],

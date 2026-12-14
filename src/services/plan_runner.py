@@ -80,12 +80,13 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task | None]) -> None:
             run.finished_at = datetime.now().isoformat(timespec="seconds")
         log(f"!! 计划执行线程异常: {type(ex).__name__}: {ex}")
         try:
-            notify_service.notify_run(
-                run,
-                plan.notify_channels,
-                template=plan.plan_template,
-                log=log,
-            )
+            if plan.has_notify_mode(NotificationMode.PLAN_END):
+                notify_service.notify_run(
+                    run,
+                    plan.notify_channels,
+                    template=plan.plan_template,
+                    log=log,
+                )
         except Exception:
             logger.exception("计划通知发送异常")
     finally:
@@ -95,7 +96,18 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task | None]) -> None:
 def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log) -> None:
     """顺序编排主体（由 :func:`_execute` 包裹异常与收尾）。"""
 
-    log(f"开始执行计划「{plan.name}」，共 {len(ordered)} 个任务")
+    log(f"开始执行计划「{plan.name}」，执行ID：{run.run_id}，共 {len(ordered)} 个任务")
+    if plan.has_notify_mode(NotificationMode.PLAN_START):
+        try:
+            notify_service.notify_start(
+                run,
+                plan.notify_channels,
+                template=plan.start_template,
+                log=log,
+            )
+        except Exception as ex:
+            logger.exception("测试开始通知发送异常")
+            log(f"!! 测试开始通知发送异常: {type(ex).__name__}: {ex}")
     aborted = False
     cancelled = False
     for idx, task in enumerate(ordered):
@@ -162,7 +174,7 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
         if res.log_dir:
             log(f"测试日志目录: {res.log_dir}")
 
-        if plan.notify_mode == NotificationMode.TASK_AND_PLAN:
+        if plan.has_notify_mode(NotificationMode.TASK_END):
             try:
                 notify_service.notify_task(
                     run,
@@ -197,16 +209,17 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
     else:
         log(f"计划「{plan.name}」执行完毕：{'通过' if run.status == RunStatus.PASSED else run.status.value}")
     # 执行结束后按计划勾选的通知渠道推送结果（失败只记日志，不影响执行流程）
-    try:
-        notify_service.notify_run(
-            run,
-            plan.notify_channels,
-            template=plan.plan_template,
-            log=log,
-        )
-    except Exception as ex:
-        logger.exception("计划通知发送异常")
-        log(f"!! 通知发送异常: {type(ex).__name__}: {ex}")
+    if plan.has_notify_mode(NotificationMode.PLAN_END):
+        try:
+            notify_service.notify_run(
+                run,
+                plan.notify_channels,
+                template=plan.plan_template,
+                log=log,
+            )
+        except Exception as ex:
+            logger.exception("计划通知发送异常")
+            log(f"!! 通知发送异常: {type(ex).__name__}: {ex}")
 
 
 def _execute_task(

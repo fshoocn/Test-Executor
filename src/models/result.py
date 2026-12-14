@@ -4,6 +4,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+import threading
+import time
+
+
+_run_id_lock = threading.Lock()
+_last_run_id_millis = 0
+
+
+def new_run_id() -> str:
+    """生成精确到毫秒的执行 ID（13 位 epoch 毫秒，碰撞时递增）。"""
+    global _last_run_id_millis
+    millis = time.time_ns() // 1_000_000
+    with _run_id_lock:
+        if millis <= _last_run_id_millis:
+            millis = _last_run_id_millis + 1
+        _last_run_id_millis = millis
+    return str(millis)
 
 
 class RunStatus(str, Enum):
@@ -86,6 +103,7 @@ class PlanRun:
 
     __test__ = False  # 防止 pytest 把本实体当作测试类收集
 
+    run_id: str = field(default_factory=new_run_id)
     plan_name: str = ""
     started_at: str = ""
     finished_at: str = ""
@@ -107,6 +125,7 @@ class PlanRun:
 
     def to_dict(self) -> dict:
         return {
+            "run_id": self.run_id,
             "plan_name": self.plan_name,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
@@ -123,6 +142,7 @@ class PlanRun:
         except ValueError:
             status = RunStatus.PENDING
         return cls(
+            run_id=data.get("run_id") or new_run_id(),
             plan_name=data.get("plan_name", ""),
             started_at=data.get("started_at", ""),
             finished_at=data.get("finished_at", ""),

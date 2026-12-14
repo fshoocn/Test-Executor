@@ -2,6 +2,8 @@
 
 模板上下文（可在渠道模板中用 ``{{ }}`` / ``{% if %}`` / ``{% for %}`` 访问）::
 
+    run_id            本次计划执行的唯一毫秒时间戳（13 位 epoch 毫秒）
+    notify_type       start（测试开始）、task（单任务）或 summary（计划汇总）
     status            执行状态值：passed / failed / stopped / skipped / ...
     status_text       执行状态中文：通过 / 失败 / ...
     plan_name         测试计划名
@@ -33,11 +35,14 @@ logger = app_log.get_logger(__name__)
 
 __all__ = [
     "build_context",
+    "build_start_context",
     "build_task_context",
     "notify_run",
+    "notify_start",
     "notify_task",
     "render_template",
     "sample_context",
+    "sample_start_context",
     "sample_task_context",
 ]
 
@@ -74,6 +79,8 @@ def build_context(run: PlanRun) -> dict:
     passed = sum(t.passed for t in run.tasks)
     failed = sum(t.failed for t in run.tasks)
     return {
+        "notify_type": "summary",
+        "run_id": run.run_id,
         "status": run.status.value,
         "status_text": STATUS_TEXT.get(run.status, run.status.value),
         "plan_name": run.plan_name,
@@ -92,11 +99,34 @@ def build_context(run: PlanRun) -> dict:
     }
 
 
+def build_start_context(run: PlanRun) -> dict:
+    """把计划开始时的运行记录转成测试开始通知模板变量表。"""
+    tasks = [_task_context(t) for t in run.tasks]
+    return {
+        "notify_type": "start",
+        "run_id": run.run_id,
+        "status": "running",
+        "status_text": "开始执行",
+        "plan_name": run.plan_name,
+        "started_at": run.started_at,
+        "finished_at": "",
+        "duration": 0,
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "passed_tasks": 0,
+        "failed_tasks": 0,
+        "task_count": len(run.tasks),
+        "tasks": tasks,
+    }
+
+
 def build_task_context(run: PlanRun, task: TaskResult) -> dict:
     """把单个任务结果转成逐任务通知模板变量表。"""
     task_data = _task_context(task)
     return {
         "notify_type": "task",
+        "run_id": run.run_id,
         "status": task.status.value,
         "status_text": STATUS_TEXT.get(task.status, task.status.value),
         "plan_name": run.plan_name,
@@ -149,12 +179,27 @@ def sample_context() -> dict:
     return context
 
 
+def sample_start_context() -> dict:
+    """测试开始模板的示例变量表。"""
+    sample = PlanRun(
+        plan_name="示例计划",
+        started_at="2026-12-09 10:00:00",
+        status=RunStatus.RUNNING,
+        tasks=[
+            TaskResult(name="冒烟任务A", status=RunStatus.PENDING),
+            TaskResult(name="冒烟任务B", status=RunStatus.PENDING),
+        ],
+    )
+    return build_start_context(sample)
+
+
 def sample_task_context() -> dict:
     """逐任务模板的示例变量表。"""
     sample = sample_context()
     task = sample["tasks"][1]
     return {
         "notify_type": "task",
+        "run_id": sample["run_id"],
         "status": task["status"],
         "status_text": task["status_text"],
         "plan_name": sample["plan_name"],
@@ -173,6 +218,58 @@ def sample_task_context() -> dict:
         "task": task,
         "message": task["message"],
     }
+
+
+def notify_start(
+    run: PlanRun,
+    channel_names: list[str] | None = None,
+    template: str = "",
+    log: Callable[[str], None] | None = None,
+) -> int:
+    """测试计划开始前向计划勾选的渠道发送通知。"""
+    def _log(line: str) -> None:
+        if log:
+            log(f"[NOTIFY] {line}")
+
+    wanted = [name for name in (channel_names or []) if name]
+    if not wanted:
+        _log("计划未勾选通知渠道，跳过测试开始通知")
+        return 0
+
+    by_name = {channel.name: channel for channel in notify_store.get_channels()}
+    channels = []
+    for name in wanted:
+        channel = by_name.get(name)
+        if channel is None:
+            _log(f"计划勾选的通知渠道「{name}」不存在，跳过测试开始通知")
+            continue
+        if not channel.enabled:
+            _log(f"通知渠道「{name}」已停用，跳过测试开始通知")
+            continue
+        channels.append(channel)
+    if not channels:
+        return 0
+
+    context = build_start_context(run)
+    sent = 0
+    for channel in channels:
+        name = channel.name or channel.channel_type
+        try:
+            text = render_template(template, context)
+            notifiers.create_notifier(channel).send(channel, text)
+        except (template_engine.TemplateError, notifiers.NotifyError) as ex:
+            _log(f"渠道「{name}」测试开始通知发送失败: {ex}")
+            continue
+        except Exception as ex:
+            logger.exception("测试开始通知渠道 %s 发送异常", name)
+            _log(
+                f"渠道「{name}」测试开始通知发送异常:"
+                f" {type(ex).__name__}: {ex}"
+            )
+            continue
+        sent += 1
+        _log(f"渠道「{name}」测试开始通知发送成功")
+    return sent
 
 
 def notify_run(
@@ -211,7 +308,6 @@ def notify_run(
         return 0
 
     context = build_context(run)
-    context["notify_type"] = "summary"
     if not context.get("finished_at"):
         context["finished_at"] = datetime.now().isoformat(timespec="seconds")
 

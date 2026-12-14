@@ -79,6 +79,12 @@ def test_for_empty_branch():
     assert render(tpl, {"tasks": [{"name": "A"}]}) == "A"
 
 
+def test_fixed_count_for_loop_and_loop_variables():
+    """支持固定字面量列表循环，并提供 loop 序号变量。"""
+    tpl = "{% for i in [1, 2, 3] %}{{ loop.index }}={{ i }}{% if not loop.last %},{% endif %}{% endfor %}"
+    assert render(tpl, {}) == "1=1,2=2,3=3"
+
+
 def test_nested_for_in_if():
     tpl = (
         "{% if failed > 0 %}"

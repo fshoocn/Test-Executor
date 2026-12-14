@@ -7,6 +7,13 @@ from dataclasses import dataclass
 # 渠道类型：飞书 Webhook 机器人（后续可扩展钉钉/企微/邮件等）
 CHANNEL_FEISHU_WEBHOOK = "feishu_webhook"
 
+DEFAULT_START_TEMPLATE = """\
+【测试计划开始】{{ plan_name }}
+执行ID：{{ run_id }}
+开始时间：{{ started_at }}
+任务数量：{{ task_count }}
+{% if task_count > 0 %}执行任务：{% for t in tasks %}{{ t.name }}{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}"""
+
 # 测试计划汇总通知默认模板：演示 {{}} 插值、{% if %} 判断、{% for %} 循环
 DEFAULT_PLAN_TEMPLATE = """\
 【冒烟测试】{{ status_text }}｜{{ plan_name }}

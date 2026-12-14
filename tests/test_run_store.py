@@ -34,8 +34,14 @@ def test_run_log_file_written_and_persisted(monkeypatch, tmp_path):
 
 
 def test_plan_run_log_file_roundtrip():
-    run = PlanRun(plan_name="P", log_file="a/b.log")
-    assert PlanRun.from_dict(run.to_dict()).log_file == "a/b.log"
+    run = PlanRun(
+        run_id="1734177206124",
+        plan_name="P",
+        log_file="a/b.log",
+    )
+    clone = PlanRun.from_dict(run.to_dict())
+    assert clone.log_file == "a/b.log"
+    assert clone.run_id == run.run_id
 
 
 def test_run_log_file_unique_within_same_second(monkeypatch, tmp_path):

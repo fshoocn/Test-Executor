@@ -8,6 +8,7 @@ from .result import ExecResult, PlanRun, RunStatus, TaskResult
 from .notification import (
     CHANNEL_FEISHU_WEBHOOK,
     DEFAULT_PLAN_TEMPLATE,
+    DEFAULT_START_TEMPLATE,
     DEFAULT_TASK_TEMPLATE,
     NotificationChannel,
 )
@@ -33,5 +34,6 @@ __all__ = [
     "NotificationChannel",
     "CHANNEL_FEISHU_WEBHOOK",
     "DEFAULT_PLAN_TEMPLATE",
+    "DEFAULT_START_TEMPLATE",
     "DEFAULT_TASK_TEMPLATE",
 ]

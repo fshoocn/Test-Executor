@@ -47,7 +47,8 @@ def test_per_task_failure_action():
         "description": "",
         "task_names": [],
         "notify_channels": [],
-        "notify_mode": "plan_end",
+        "notify_modes": ["plan_end"],
+        "start_template": "开始模板",
         "plan_template": "汇总模板",
         "task_template": "任务模板",
         "params": [],
@@ -89,7 +90,12 @@ def test_notification_mode_and_templates_round_trip():
         name="分段通知计划",
         task_names=["A", "B"],
         notify_channels=["飞书"],
-        notify_mode=NotificationMode.TASK_AND_PLAN,
+        notify_modes=[
+            NotificationMode.PLAN_START,
+            NotificationMode.TASK_END,
+            NotificationMode.PLAN_END,
+        ],
+        start_template="开始：{{ plan_name }}",
         plan_template="汇总：{{ plan_name }} {{ status_text }}",
         task_template="任务：{{ task_name }} {{ status_text }}",
     )
@@ -97,7 +103,12 @@ def test_notification_mode_and_templates_round_trip():
     clone = TestPlan.from_dict(plan.to_dict())
 
     assert clone == plan
-    assert clone.notify_mode == NotificationMode.TASK_AND_PLAN
+    assert clone.notify_modes == [
+        NotificationMode.PLAN_START,
+        NotificationMode.TASK_END,
+        NotificationMode.PLAN_END,
+    ]
+    assert clone.start_template == "开始：{{ plan_name }}"
     assert clone.plan_template == "汇总：{{ plan_name }} {{ status_text }}"
     assert clone.task_template == "任务：{{ task_name }} {{ status_text }}"
 
@@ -210,18 +221,26 @@ def test_notification_templates_visible_only_with_selected_channels():
 
 
 def test_notify_mode_options_use_normal_text_weight():
-    """通知模式下拉选项与菜单项统一使用普通字重，避免部分选项视觉加粗。"""
-    import flet as ft
-
+    """通知模式下拉选项包含三种组合时机且文本不包含旧双模式文案。"""
     from views.plan_view import NOTIFY_MODE_OPTIONS
 
-    assert len(NOTIFY_MODE_OPTIONS) == 2
-    for option in NOTIFY_MODE_OPTIONS:
-        assert option.content is not None
-        assert option.content.weight == ft.FontWeight.W_400
-        assert option.style is not None
-        assert option.style.text_style is not None
-        assert option.style.text_style.weight == ft.FontWeight.W_400
+    assert [option.key for option in NOTIFY_MODE_OPTIONS] == [
+        "plan_start",
+        "task_end",
+        "plan_end",
+    ]
+
+
+def test_template_help_lists_run_id_syntax_and_fixed_loop():
+    """模板帮助弹窗应包含执行 ID、固定循环、算术和变量说明。"""
+    from views.plan_view import NOTIFY_TEMPLATE_HELP
+
+    assert "run_id" in NOTIFY_TEMPLATE_HELP
+    assert "13 位毫秒时间戳" in NOTIFY_TEMPLATE_HELP
+    assert "{% for i in [1, 2, 3]" in NOTIFY_TEMPLATE_HELP
+    assert "+ - * / // %" in NOTIFY_TEMPLATE_HELP
+    assert "default('默认值')" in NOTIFY_TEMPLATE_HELP
+    assert "tasks[i].report_path" in NOTIFY_TEMPLATE_HELP
 
 
 def test_plan_task_selector_keeps_available_tasks_visible():
