@@ -20,6 +20,10 @@ env/
 build/
 src/data/
 
+# Packaging (flet pack / PyInstaller)
+dist/
+*.spec
+
 # IDE
 .idea/
 .vscode/

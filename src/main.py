@@ -1,6 +1,6 @@
 import flet as ft
 
-from services import app_log, elevation, single_instance
+from services import app_log, single_instance
 from views import NotifyView, PlanView, ScriptView, TaskView, TestView
 
 # (route path, nav label, icon) — index 0 is the index route "/"
@@ -79,25 +79,8 @@ def App():
 def main(page: ft.Page):
     app_log.setup()
     page.title = "冒烟测试"
-    # 启动时一次性获取管理员权限：之后执行的 python 脚本全部继承管理员
-    # 身份，测试过程（可能无人值守）中不再弹出任何授权框。
-    if not elevation.is_admin():
-        if elevation.relaunch_elevated():
-            try:
-                page.window.close()  # 已发起提权重启，退出当前非管理员实例
-            except Exception:
-                import os
-
-                os._exit(0)
-            return
-        # 用户拒绝 UAC：继续无管理员运行（需要管理员的用例会被跳过）
-        app_log.get_logger(__name__).warning("未获取管理员权限，继续无管理员运行")
-        _show_startup_error(
-            page,
-            "未获取管理员权限，继续运行时需要管理员的测试用例会被跳过。\n"
-            "如需完整执行，请关闭后重新启动并在 UAC 弹窗中选择“是”。",
-            title="权限不足",
-        )
+    # 管理员权限由打包清单（flet pack --uac-admin）保证：双击启动即弹 UAC，
+    # 授权后进程以管理员身份运行，python 测试脚本全程继承，不再弹任何授权框。
     try:
         single_instance.acquire()
     except RuntimeError as ex:  # 只允许一个执行器在线（多开争用 CANoe 与数据文件）

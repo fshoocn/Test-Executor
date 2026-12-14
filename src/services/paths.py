@@ -1,15 +1,25 @@
-"""数据目录锚点：所有运行数据/日志统一落在代码目录旁的 ``data/`` 下。
+"""数据目录锚点：所有运行数据/日志统一落在 ``data/`` 下。
 
-按代码位置（而非启动 CWD）定位，开发运行与打包运行都稳定：
-开发下是 ``src/data``，打包后是应用根 ``app/data``。
+按代码位置（而非启动 CWD）定位：源码运行是 ``src/data``；PyInstaller
+打包（flet pack）后锚定到 **exe 所在目录** 的 ``data``——冻结运行时
+``__file__`` 指向临时解包目录（onefile）或 ``_internal``（onedir），
+数据放那里会丢失或不可见。
 """
 
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+
+def _anchor() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[1]
+
+
+DATA_DIR = _anchor() / "data"
 
 
 def safe_name(name: str) -> str:

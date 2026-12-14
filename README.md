@@ -1,68 +1,79 @@
-# Test Executor app
+# 测试执行器（Test Executor）
 
-## Run the app
+冒烟测试执行器：管理测试脚本（pytest / CANoe 工程）、编排测试计划、执行并收集结果、发送飞书通知。
+
+## 运行应用
 
 ### uv
 
-Run as a desktop app:
+以桌面应用运行：
 
 ```bash
 uv run flet run -r
 ```
 
-Run as a web app:
+以 Web 应用运行：
 
 ```bash
 uv run flet run --web -r
 ```
 
-For more details on running the app, refer to the [Getting Started Guide](https://flet.dev/docs/).
+更多运行方式参见 [Flet 入门指南](https://flet.dev/docs/)。
 
-## Rig setup (CANoe)
+## 台架环境（CANoe）
 
-CANoe tasks need a Windows rig with Vector CANoe installed.
+CANoe 任务需要安装了 Vector CANoe 的 Windows 台架。
 
-### Packaged app (recommended)
+### 打包部署（推荐）
 
-```bash
-flet build windows -v --python-version 3.14
+```powershell
+flet pack src/main.py --name TestExecutor --product-name "Test Executor" --uac-admin -y `
+  --hidden-import py_canoe --hidden-import win32com --hidden-import win32com.client --hidden-import win32com.client.dynamic `
+  --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32crypt --hidden-import win32api `
+  --hidden-import win32process --hidden-import win32event --hidden-import winerror --hidden-import win32timezone `
+  --pyinstaller-build-args=--paths=src/_vendor --pyinstaller-build-args=--clean
 ```
 
-The build leaves a self-contained folder in `build\windows`. It bundles its own Python runtime and dependencies (including pywin32 and the vendored py-canoe), so rigs need no Python or uv installation. `--python-version` fixes the bundled runtime instead of relying on Flet's default. Copy the whole folder to each rig.
+打包为**单个完整 exe**：`dist\TestExecutor.exe`（自包含，台架无需安装 Python 或 uv），拷贝这一个文件即可部署。
 
-### Run from source
+- **`--uac-admin`** 内嵌 UAC 清单：exe 带盾牌图标，Windows 在**进程创建前**就请求管理员权限——之后所有 python 测试脚本自动以管理员身份执行，无人值守测试全程不再弹出任何授权框。
+- hidden-import 用于收集内置的 py-canoe（`src/_vendor`，经 `--paths` 指定）以及运行时懒加载的 pywin32 模块（CANoe COM、DPAPI、进程探测等）。
+- 单文件模式运行时自动解包到系统临时目录（首次启动略慢），**不产生 `_internal` 等目录**。
+- 运行数据（`data\`——日志、运行记录、设置、加密后的 webhook 配置）生成在 **exe 同目录**下，跨运行持久保留。
 
-Requires uv. Any Python `>=3.10` works, so rigs do not need a specific version:
+### 源码运行
+
+需要 uv，任意 Python `>=3.10` 即可，台架无需指定版本：
 
 ```bash
 uv sync --locked
 uv run python scripts/canoe_selfcheck.py
 ```
 
-The self-check verifies Python, pywin32, the bundled py-canoe (`src/_vendor/py_canoe`) and the CANoe COM registration.
+自检脚本会校验 Python、pywin32、内置 py-canoe（`src/_vendor/py_canoe`）以及 CANoe COM 注册情况。
 
-### CANoe session safety
+### CANoe 会话安全
 
-- **"CANoe is already running" is detected without launching CANoe** (running-object lookup + process scan). The COM probe used by py_canoe can silently *start* CANoe (which auto-restores the last project) and is never used as the "is running" signal.
-- **Parsing a `.cfg` never modifies the project file**: it is opened with `auto_save=False`, and on exit the modified flag is cleared without saving — the `.cfg` on disk is never written back.
-- **After a parse finishes (successfully or not), CANoe is closed** so no project is left open — including when the app attached to an already-running CANoe that had the target project loaded. With no CANoe running, parse opens the project, reads it and closes CANoe.
-- If CANoe is running with a *different* project, parsing aborts with a message (close CANoe first, or open the target project in CANoe) instead of replacing the open project.
-- CANoe **tasks** refuse to start while CANoe is running (the run needs exclusive control): close CANoe first. The app only force-closes CANoe sessions it opened itself.
-- After quitting CANoe, the app **waits until the CANoe process has fully exited** before handing over to the next task, so a following pytest task (which drives its own CANoe) never hits a dying COM instance.
+- **"CANoe 是否在运行"的检测绝不启动 CANoe**（查运行对象表 + 进程名扫描）。py-canoe 的 COM 探测可能会悄悄*拉起* CANoe（并自动恢复上次的工程），因此永远不用它作为"是否在运行"的判据。
+- **解析 `.cfg` 绝不修改工程文件**：以 `auto_save=False` 打开，退出时清除修改标志但不保存——磁盘上的 `.cfg` 不会被写回。
+- **解析结束（无论成败）都会关闭 CANoe**，不残留被打开的工程——包括附着到已打开目标工程的 CANoe 实例。CANoe 未运行时，解析会自行打开工程、读取后关闭。
+- CANoe 正在运行且打开的是**其它**工程时，解析直接中止并提示（请先关闭 CANoe，或先在 CANoe 中打开目标工程），绝不用 `open()` 抢占替换用户打开的工程。
+- CANoe **任务**在 CANoe 正在运行时拒绝启动（执行需要独占控制权）：请先关闭 CANoe。程序只会强制关闭自己打开的 CANoe 会话。
+- 退出 CANoe 后，程序**等待 CANoe 进程真正退出**才交给下一个任务，后续 pytest 任务（自带 CANoe 控制）不会撞上垂死的 COM 实例。
 
-## Runtime behavior
+## 运行行为
 
-- **pytest custom options** (declared via `pytest_addoption` in the script's `conftest.py`) are parsed when the script is imported and stored with it — editing a task can pick them immediately, no separate "discover options" step. Re-importing a script refreshes them.
-- **Single instance**: only one executor instance may run at a time (a second launch is refused with a message). Inside one instance only one plan run can be active; starting a new run while one is active is rejected at the service layer. The lock uses a Windows named mutex when pywin32 is available and falls back to a lock file otherwise; a broken lock backend never blocks startup.
-- Task names must be unique (plans reference tasks by name). Renaming a task updates plan references automatically; deleting a task removes it from referencing plans after confirmation. Notify channel names follow the same rules, and renaming/deleting a script updates referencing tasks.
-- Each task has an optional execution timeout (per-task setting on the task page; blank = unlimited). A hung pytest run is terminated when the limit is hit instead of blocking the plan forever.
-- A pytest task **passes only when at least one case actually passes**: an all-skipped run (e.g. cases skipping themselves because of missing rights) is reported as **failed** with the skip reason, never a silent green.
-- **Administrator rights are granted once at startup**: the app asks for elevation via a single UAC prompt when launched; all python test scripts then run elevated automatically — no prompts appear during unattended test runs. Declining UAC keeps the app running without elevation (admin-requiring cases will skip).
-- The test page has a **Stop** button while a plan is running: the current task is terminated and remaining tasks are marked cancelled.
-- Feishu webhook URLs are stored encrypted (Windows DPAPI, current user) in `src/data/notifications.json`.
-- Data files under `src/data/` are written atomically (temp file + replace); a crash mid-save never leaves a half-written archive.
+- **pytest 自定义选项**（脚本 `conftest.py` 中 `pytest_addoption` 声明）在导入脚本时即解析并随脚本保存——编辑任务时直接选用，无需单独"发现选项"。重新导入脚本会刷新选项。
+- **单实例**：同一时间只允许一个执行器实例在线（再次启动会被提示拒绝）；同一实例内同一时间只允许一个计划在执行（服务层互斥拒绝重复发起）。单实例锁优先使用 Windows 命名互斥量（pywin32 可用时），否则退化为锁文件；锁机制自身出错也不会阻塞启动。
+- 任务名必须唯一（计划按名字引用任务）。任务改名会自动同步计划引用；删除任务会先确认并在引用它的计划中移除该任务。通知渠道名同理；脚本改名/删除会同步更新引用它的任务。
+- 每个任务可设置执行超时（任务页按任务配置，留空 = 不限制）。pytest 用例挂起时到时强制终止，不再永久卡住整个计划。
+- pytest 任务**只有至少一条用例实际通过才算通过**：全部跳过/未执行（如用例因权限不足自我跳过）判为**失败**并注明跳过原因，绝不静默报绿。
+- **管理员权限来自打包 exe 的 UAC 清单**（`flet pack --uac-admin`）：Windows 在启动时（进程创建前）请求一次授权，之后一切（包括所有 python 测试脚本）以管理员身份运行，无人值守测试全程无弹窗。源码运行（`python src\main.py` / `flet run`）不带提权：测试脚本需要管理员时请以管理员身份启动终端（否则需要管理员的用例会被跳过，且全跳过的任务判为失败）。
+- 测试页在计划执行期间提供**停止执行**按钮：当前任务被终止，剩余任务标记为已取消。
+- 飞书 webhook 地址以加密形式（Windows DPAPI，当前用户）存储于 `data\notifications.json`。
+- `data\` 下的数据文件（源码运行为 `src\data\`，打包后为 exe 同目录的 `data\`）均为原子写入（临时文件 + 替换）：写入中途崩溃也不会留下半截存档。
 
-## Build the app
+## 构建应用（多平台）
 
 ### Android
 
@@ -70,7 +81,7 @@ The self-check verifies Python, pywin32, the bundled py-canoe (`src/_vendor/py_c
 flet build apk -v
 ```
 
-For more details on building and signing `.apk` or `.aab`, refer to the [Android Packaging Guide](https://flet.dev/docs/publish/android/).
+`.apk` / `.aab` 的构建与签名详见 [Android 打包指南](https://flet.dev/docs/publish/android/)。
 
 ### iOS
 
@@ -78,7 +89,7 @@ For more details on building and signing `.apk` or `.aab`, refer to the [Android
 flet build ipa -v
 ```
 
-For more details on building and signing `.ipa`, refer to the [iOS Packaging Guide](https://flet.dev/docs/publish/ios/).
+`.ipa` 的构建与签名详见 [iOS 打包指南](https://flet.dev/docs/publish/ios/)。
 
 ### macOS
 
@@ -86,7 +97,7 @@ For more details on building and signing `.ipa`, refer to the [iOS Packaging Gui
 flet build macos -v
 ```
 
-For more details on building macOS package, refer to the [macOS Packaging Guide](https://flet.dev/docs/publish/macos/).
+macOS 打包详见 [macOS 打包指南](https://flet.dev/docs/publish/macos/)。
 
 ### Linux
 
@@ -94,7 +105,7 @@ For more details on building macOS package, refer to the [macOS Packaging Guide]
 flet build linux -v
 ```
 
-For more details on building Linux package, refer to the [Linux Packaging Guide](https://flet.dev/docs/publish/linux/).
+Linux 打包详见 [Linux 打包指南](https://flet.dev/docs/publish/linux/)。
 
 ### Windows
 
@@ -102,7 +113,7 @@ For more details on building Linux package, refer to the [Linux Packaging Guide]
 flet build windows -v
 ```
 
-For more details on building Windows package, refer to the [Windows Packaging Guide](https://flet.dev/docs/publish/windows/).
+Windows 打包详见 [Windows 打包指南](https://flet.dev/docs/publish/windows/)。（注意：Windows 台架部署请使用上文的 `flet pack` 方案——`flet build` 没有 UAC/清单相关选项。）
 
 ### Web
 
@@ -110,4 +121,4 @@ For more details on building Windows package, refer to the [Windows Packaging Gu
 flet build web -v
 ```
 
-For more details on building Web app, refer to the [Web Packaging Guide](https://flet.dev/docs/publish/web/).
+Web 打包详见 [Web 打包指南](https://flet.dev/docs/publish/web/)。

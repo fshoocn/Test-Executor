@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Protocol
 
 from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam
-from services import app_log, elevation, paths, python_runtime, run_control
+from services import app_log, paths, python_runtime, run_control
 
 logger = app_log.get_logger(__name__)
 
@@ -58,8 +58,13 @@ def find_executor(task: Task):
 
 
 def _is_admin() -> bool:
-    """当前进程是否拥有管理员权限（委托 services.elevation）。"""
-    return elevation.is_admin()
+    """当前进程是否拥有管理员权限（Windows UAC）；非 Windows/检测失败按有权限处理。"""
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return True
 
 
 class PytestExecutor:
@@ -179,7 +184,11 @@ class PytestExecutor:
         )
 
     def _run_child(self, cmd, folder, env, output_path, log, timeout_s):
-        """已有管理员权限：直接运行子进程（管道实时输出 + 超时/取消）。"""
+        """直接以当前权限运行子进程（管道实时输出 + 超时/取消）。
+
+        ``CREATE_NO_WINDOW``：不为子进程弹出控制台窗口（打包版无控制台，
+        否则每次执行 pytest 都会闪出 cmd 窗口）。
+        """
         proc = subprocess.Popen(
             cmd,
             cwd=str(folder),
@@ -189,6 +198,7 @@ class PytestExecutor:
             encoding="utf-8",
             errors="replace",
             env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         assert proc.stdout is not None
         stop_reason = self._pump_output(proc, output_path, log, timeout_s)

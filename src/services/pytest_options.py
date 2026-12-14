@@ -76,6 +76,7 @@ def discover(folder: Path | str, timeout: int = 120) -> list[PytestOption]:
             errors="replace",
             env=env,
             timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired):
         logger.exception("pytest --help 无法执行（解释器 %s，目录 %s）", python, folder)
