@@ -13,6 +13,7 @@ from datetime import datetime
 from models import (
     ExecResult,
     FailureAction,
+    NotificationMode,
     PlanRun,
     RunStatus,
     Task,
@@ -20,7 +21,14 @@ from models import (
     TaskResult,
     TestPlan,
 )
-from services import app_log, notify_service, plan_service, run_control, run_store, task_executors
+from services import (
+    app_log,
+    notify_service,
+    plan_service,
+    run_control,
+    run_store,
+    task_executors,
+)
 
 logger = app_log.get_logger(__name__)
 
@@ -72,7 +80,12 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task | None]) -> None:
             run.finished_at = datetime.now().isoformat(timespec="seconds")
         log(f"!! 计划执行线程异常: {type(ex).__name__}: {ex}")
         try:
-            notify_service.notify_run(run, plan.notify_channels, log)
+            notify_service.notify_run(
+                run,
+                plan.notify_channels,
+                template=plan.plan_template,
+                log=log,
+            )
         except Exception:
             logger.exception("计划通知发送异常")
     finally:
@@ -149,6 +162,19 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
         if res.log_dir:
             log(f"测试日志目录: {res.log_dir}")
 
+        if plan.notify_mode == NotificationMode.TASK_AND_PLAN:
+            try:
+                notify_service.notify_task(
+                    run,
+                    result,
+                    channel_names=plan.notify_channels,
+                    template=plan.task_template,
+                    log=log,
+                )
+            except Exception as ex:
+                logger.exception("测试任务通知发送异常")
+                log(f"!! 任务通知发送异常: {type(ex).__name__}: {ex}")
+
         if run_control.is_cancelled():
             cancelled = True
             log(f"任务 [{task.name}] 被用户取消，跳过剩余任务")
@@ -172,7 +198,12 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
         log(f"计划「{plan.name}」执行完毕：{'通过' if run.status == RunStatus.PASSED else run.status.value}")
     # 执行结束后按计划勾选的通知渠道推送结果（失败只记日志，不影响执行流程）
     try:
-        notify_service.notify_run(run, plan.notify_channels, log)
+        notify_service.notify_run(
+            run,
+            plan.notify_channels,
+            template=plan.plan_template,
+            log=log,
+        )
     except Exception as ex:
         logger.exception("计划通知发送异常")
         log(f"!! 通知发送异常: {type(ex).__name__}: {ex}")
