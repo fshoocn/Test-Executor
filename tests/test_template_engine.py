@@ -121,9 +121,9 @@ def test_syntax_error_raises():
 
 def test_default_template_renders():
     """models 里的默认模板必须能用示例变量渲染通过。"""
-    from models import DEFAULT_TEMPLATE
+    from models import DEFAULT_PLAN_TEMPLATE
     from services import notify_service
 
-    out = render(DEFAULT_TEMPLATE, notify_service.sample_context())
+    out = render(DEFAULT_PLAN_TEMPLATE, notify_service.sample_context())
     assert "冒烟测试" in out
     assert "❌ 冒烟任务B：失败 2 条" in out

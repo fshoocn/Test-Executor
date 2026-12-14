@@ -7,6 +7,7 @@ import pytest
 from models import (
     ExecResult,
     FailureAction,
+    NotificationMode,
     ParamKind,
     ParamSource,
     PlanRun,
@@ -102,6 +103,86 @@ def test_continue_policy_runs_all(tmp_path, monkeypatch):
         RunStatus.PASSED,
     ]
     assert run.status == RunStatus.FAILED  # 含失败任务
+
+
+def test_task_and_plan_notification_mode_sends_task_then_summary(tmp_path, monkeypatch):
+    """逐任务模式：每个实际执行任务发送一次，计划结束再发送汇总。"""
+    _fresh_store(tmp_path, monkeypatch)
+
+    task_notifications = []
+    summary_notifications = []
+
+    def fake_execute(task, params, log):
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    def fake_task_notify(run, task_result, channel_names=None, template=None, log=None):
+        task_notifications.append(
+            (task_result.name, list(channel_names or []), template)
+        )
+        return 1
+
+    def fake_summary_notify(run, channel_names=None, log=None, template=None):
+        summary_notifications.append(
+            (run.plan_name, list(channel_names or []), template)
+        )
+        return 1
+
+    monkeypatch.setattr(plan_runner, "_execute_task", fake_execute)
+    monkeypatch.setattr(plan_runner.notify_service, "notify_task", fake_task_notify)
+    monkeypatch.setattr(plan_runner.notify_service, "notify_run", fake_summary_notify)
+
+    plan = TestPlan(
+        name="P",
+        task_names=["T1", "T2"],
+        notify_channels=["飞书"],
+        notify_mode=NotificationMode.TASK_AND_PLAN,
+        plan_template="汇总模板",
+        task_template="任务模板",
+    )
+    tasks = [Task(name="T1"), Task(name="T2")]
+    _run_sync(plan, tasks, monkeypatch, fake_execute)
+
+    assert task_notifications == [
+        ("T1", ["飞书"], "任务模板"),
+        ("T2", ["飞书"], "任务模板"),
+    ]
+    assert summary_notifications == [("P", ["飞书"], "汇总模板")]
+
+
+def test_plan_end_notification_mode_does_not_send_task_notifications(tmp_path, monkeypatch):
+    """仅计划汇总模式不调用逐任务通知。"""
+    _fresh_store(tmp_path, monkeypatch)
+    task_calls = []
+    summary_calls = []
+
+    def fake_execute(task, params, log):
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    def fake_task_notify(*args, **kwargs):
+        task_calls.append(kwargs)
+        return 1
+
+    def fake_summary_notify(run, channel_names=None, log=None, template=None):
+        summary_calls.append(template)
+        return 1
+
+    monkeypatch.setattr(plan_runner, "_execute_task", fake_execute)
+    monkeypatch.setattr(plan_runner.notify_service, "notify_task", fake_task_notify)
+    monkeypatch.setattr(plan_runner.notify_service, "notify_run", fake_summary_notify)
+
+    plan = TestPlan(
+        name="P",
+        task_names=["T1"],
+        notify_channels=["飞书"],
+        notify_mode=NotificationMode.PLAN_END,
+        plan_template="汇总模板",
+        task_template="不会使用的任务模板",
+    )
+    run = _run_sync(plan, [Task(name="T1")], monkeypatch, fake_execute)
+
+    assert task_calls == []
+    assert summary_calls == ["汇总模板"]
+    assert run.status == RunStatus.PASSED
 
 
 def _make_pytest_folder(tmp_path: Path) -> Path:

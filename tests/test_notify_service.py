@@ -47,6 +47,21 @@ def test_render_template_with_condition_and_loop():
     assert out == "结果:失败 失败用例:2 | T2->2"
 
 
+def test_build_task_context_contains_task_level_result():
+    ctx = notify_service.build_task_context(
+        _sample_run(),
+        _sample_run().tasks[1],
+    )
+    assert ctx["notify_type"] == "task"
+    assert ctx["task_name"] == "T2"
+    assert ctx["status"] == "failed"
+    assert ctx["status_text"] == "失败"
+    assert ctx["total"] == 4
+    assert ctx["passed"] == 2
+    assert ctx["failed"] == 2
+    assert ctx["message"] == "失败明细: c1(FAIL), c2(FAIL)"
+
+
 def test_notify_run_dispatches_to_selected_channels(monkeypatch):
     sent = []
 
@@ -55,9 +70,9 @@ def test_notify_run_dispatches_to_selected_channels(monkeypatch):
             sent.append((channel.name, text))
 
     channels = [
-        NotificationChannel(name="飞书1", enabled=True, template="结果 {{ status_text }}"),
-        NotificationChannel(name="未勾选的", enabled=True, template="不应发送"),
-        NotificationChannel(name="停用的", enabled=False, template="不应发送"),
+        NotificationChannel(name="飞书1", enabled=True),
+        NotificationChannel(name="未勾选的", enabled=True),
+        NotificationChannel(name="停用的", enabled=False),
     ]
     monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
     monkeypatch.setattr(notifiers, "create_notifier", lambda ch: FakeNotifier())
@@ -65,7 +80,10 @@ def test_notify_run_dispatches_to_selected_channels(monkeypatch):
     logs = []
     # 计划勾选「飞书1」「停用的」：只发「飞书1」
     count = notify_service.notify_run(
-        _sample_run(), ["飞书1", "停用的"], logs.append
+        _sample_run(),
+        ["飞书1", "停用的"],
+        template="结果 {{ status_text }}",
+        log=logs.append,
     )
 
     assert count == 1
@@ -74,21 +92,76 @@ def test_notify_run_dispatches_to_selected_channels(monkeypatch):
     assert any("发送成功" in line for line in logs)
 
 
+def test_notify_run_uses_plan_summary_template(monkeypatch):
+    sent = []
+
+    class FakeNotifier:
+        def send(self, channel, text):
+            sent.append(text)
+
+    channels = [NotificationChannel(name="飞书", enabled=True)]
+    monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
+    monkeypatch.setattr(notifiers, "create_notifier", lambda ch: FakeNotifier())
+
+    count = notify_service.notify_run(
+        _sample_run(),
+        ["飞书"],
+        template="汇总：{{ plan_name }} / {{ status_text }}",
+        log=lambda line: None,
+    )
+
+    assert count == 1
+    assert sent == ["汇总：冒烟计划 / 失败"]
+
+
+def test_notify_task_uses_plan_task_template(monkeypatch):
+    sent = []
+
+    class FakeNotifier:
+        def send(self, channel, text):
+            sent.append(text)
+
+    channels = [NotificationChannel(name="飞书", enabled=True)]
+    monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
+    monkeypatch.setattr(notifiers, "create_notifier", lambda ch: FakeNotifier())
+    run = _sample_run()
+
+    count = notify_service.notify_task(
+        run,
+        run.tasks[1],
+        channel_names=["飞书"],
+        template="任务：{{ task_name }} / {{ status_text }} / {{ failed }}",
+        log=lambda line: None,
+    )
+
+    assert count == 1
+    assert sent == ["任务：T2 / 失败 / 2"]
+
+
 def test_notify_run_skips_when_no_channel_selected(monkeypatch):
     def explode(ch):
         raise AssertionError("不应创建 notifier")
 
     monkeypatch.setattr(notifiers, "create_notifier", explode)
     logs = []
-    assert notify_service.notify_run(_sample_run(), [], logs.append) == 0
-    assert notify_service.notify_run(_sample_run(), None, logs.append) == 0
+    assert notify_service.notify_run(
+        _sample_run(), [], template="", log=logs.append
+    ) == 0
+    assert notify_service.notify_run(
+        _sample_run(), None, template="", log=logs.append
+    ) == 0
     assert any("未勾选" in line for line in logs)
 
 
 def test_notify_run_reports_missing_channel(monkeypatch):
     monkeypatch.setattr(notify_store, "get_channels", lambda: [])
     logs = []
-    assert notify_service.notify_run(_sample_run(), ["不存在的渠道"], logs.append) == 0
+    assert notify_service.notify_run(
+        _sample_run(),
+        ["不存在的渠道"],
+        template="汇总",
+        log=logs.append,
+    ) == 0
     assert any("不存在" in line for line in logs)
 
 
@@ -102,8 +175,8 @@ def test_notify_run_tolerates_channel_failure(monkeypatch):
             pass
 
     channels = [
-        NotificationChannel(name="坏渠道", enabled=True, template="x"),
-        NotificationChannel(name="好渠道", enabled=True, template="y"),
+        NotificationChannel(name="坏渠道", enabled=True),
+        NotificationChannel(name="好渠道", enabled=True),
     ]
     monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
 
@@ -113,7 +186,10 @@ def test_notify_run_tolerates_channel_failure(monkeypatch):
     monkeypatch.setattr(notifiers, "create_notifier", fake_create)
     logs = []
     count = notify_service.notify_run(
-        _sample_run(), ["坏渠道", "好渠道"], logs.append
+        _sample_run(),
+        ["坏渠道", "好渠道"],
+        template="通知模板",
+        log=logs.append,
     )
 
     assert count == 1  # 坏渠道失败不影响好渠道
@@ -121,10 +197,15 @@ def test_notify_run_tolerates_channel_failure(monkeypatch):
 
 
 def test_notify_run_reports_template_error(monkeypatch):
-    channels = [NotificationChannel(name="模板坏", enabled=True, template="{% if %}")]
+    channels = [NotificationChannel(name="模板坏", enabled=True)]
     monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
     logs = []
-    assert notify_service.notify_run(_sample_run(), ["模板坏"], logs.append) == 0
+    assert notify_service.notify_run(
+        _sample_run(),
+        ["模板坏"],
+        template="{% if %}",
+        log=logs.append,
+    ) == 0
     assert any("模板坏" in line for line in logs)
 
 
@@ -152,12 +233,11 @@ def test_feishu_webhook_sends_text_message(monkeypatch):
 
     channel = NotificationChannel(
         name="飞书", webhook_url="https://open.feishu.cn/open-apis/bot/v2/hook/abc",
-        template="通过 {{ passed }}",
     )
     notifier = notifiers.create_notifier(channel)
     ctx = {"passed": 7}
     from services.template_engine import render
-    notifier.send(channel, render(channel.template, ctx))
+    notifier.send(channel, render("通过 {{ passed }}", ctx))
 
     assert captured["url"].endswith("/hook/abc")
     assert captured["body"]["msg_type"] == "text"
@@ -194,6 +274,6 @@ def test_unknown_channel_type_raises():
 
 
 def test_channel_round_trip():
-    channel = NotificationChannel(name="A", webhook_url="https://x", enabled=False, template="{{ status }}")
+    channel = NotificationChannel(name="A", webhook_url="https://x", enabled=False)
     clone = NotificationChannel.from_dict(channel.to_dict())
     assert clone == channel

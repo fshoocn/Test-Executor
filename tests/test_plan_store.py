@@ -2,7 +2,15 @@
 
 from pathlib import Path
 
-from models import FailureAction, ParamKind, ParamSource, Task, TaskParam, TestPlan
+from models import (
+    FailureAction,
+    NotificationMode,
+    ParamKind,
+    ParamSource,
+    Task,
+    TaskParam,
+    TestPlan,
+)
 from services import plan_service, plan_store
 from services.json_store import JsonListStore
 
@@ -22,7 +30,7 @@ def _sample_plan() -> TestPlan:
 
 
 def test_per_task_failure_action():
-    """失败处理按任务独立设置；未设置默认停止；兼容旧的计划级字段。"""
+    """失败处理按任务独立设置；未设置默认停止。"""
     plan = TestPlan(
         task_names=["A", "B"], task_failure={"A": FailureAction.CONTINUE}
     )
@@ -33,16 +41,19 @@ def test_per_task_failure_action():
     # 往返序列化保留按任务设置
     assert TestPlan.from_dict(plan.to_dict()) == plan
 
-    # 旧存档：计划级 on_task_failure 只迁移到有后续任务的中间任务
-    legacy = TestPlan.from_dict(
-        {"name": "P", "task_names": ["A", "B"], "on_task_failure": "continue"}
-    )
-    assert legacy.failure_action("A") == FailureAction.CONTINUE
-    assert not legacy.needs_failure_action("B")
-    assert legacy.normalized_task_failure() == {"A": FailureAction.CONTINUE}
-
     # 非法值回退默认
-    bad = TestPlan.from_dict({"name": "P", "task_failure": {"A": "bogus"}})
+    bad = TestPlan.from_dict({
+        "name": "P",
+        "description": "",
+        "task_names": [],
+        "notify_channels": [],
+        "notify_mode": "plan_end",
+        "plan_template": "汇总模板",
+        "task_template": "任务模板",
+        "params": [],
+        "task_failure": {"A": "bogus"},
+        "overrides": {},
+    })
     assert bad.failure_action("A") == FailureAction.STOP
 
 
@@ -70,9 +81,25 @@ def test_plan_round_trip():
     plan = _sample_plan()
     assert TestPlan.from_dict(plan.to_dict()) == plan
     assert plan.notify_channels == ["飞书告警群"]
-    # 旧存档没有 notify_channels 字段：默认不勾选渠道（不发送通知）
-    legacy = TestPlan.from_dict({"name": "P", "task_names": ["T"]})
-    assert legacy.notify_channels == []
+
+
+def test_notification_mode_and_templates_round_trip():
+    """新通知模式与计划模板在存档中往返，并保留逐任务模板。"""
+    plan = TestPlan(
+        name="分段通知计划",
+        task_names=["A", "B"],
+        notify_channels=["飞书"],
+        notify_mode=NotificationMode.TASK_AND_PLAN,
+        plan_template="汇总：{{ plan_name }} {{ status_text }}",
+        task_template="任务：{{ task_name }} {{ status_text }}",
+    )
+
+    clone = TestPlan.from_dict(plan.to_dict())
+
+    assert clone == plan
+    assert clone.notify_mode == NotificationMode.TASK_AND_PLAN
+    assert clone.plan_template == "汇总：{{ plan_name }} {{ status_text }}"
+    assert clone.task_template == "任务：{{ task_name }} {{ status_text }}"
 
 
 def test_plan_store_persists_across_reload(tmp_path, monkeypatch):
@@ -164,6 +191,37 @@ def test_plan_tasks_follow_execution_order_and_reorder_helpers():
         "A",
         "B",
     ]
+
+
+def test_notification_templates_visible_only_with_selected_channels():
+    """未配置渠道或计划未勾选渠道时，不显示通知模板配置。"""
+    from models import NotificationChannel
+    from views.plan_view import notification_templates_visible
+
+    plan = TestPlan()
+    assert not notification_templates_visible(plan, [])
+    assert not notification_templates_visible(plan, [NotificationChannel(name="飞书")])
+
+    plan.notify_channels = ["飞书"]
+    assert notification_templates_visible(
+        plan,
+        [NotificationChannel(name="飞书"), NotificationChannel(name="企微")],
+    )
+
+
+def test_notify_mode_options_use_normal_text_weight():
+    """通知模式下拉选项与菜单项统一使用普通字重，避免部分选项视觉加粗。"""
+    import flet as ft
+
+    from views.plan_view import NOTIFY_MODE_OPTIONS
+
+    assert len(NOTIFY_MODE_OPTIONS) == 2
+    for option in NOTIFY_MODE_OPTIONS:
+        assert option.content is not None
+        assert option.content.weight == ft.FontWeight.W_400
+        assert option.style is not None
+        assert option.style.text_style is not None
+        assert option.style.text_style.weight == ft.FontWeight.W_400
 
 
 def test_plan_task_selector_keeps_available_tasks_visible():
