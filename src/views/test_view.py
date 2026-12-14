@@ -4,9 +4,9 @@
 import flet as ft
 
 from models import RunStatus
-from services import run_store
+from services import run_control, run_store
 from views.data_table import DataTable, TableColumn, TableRow
-from views.ui_kit import empty_hint, page_title
+from views.ui_kit import btn, empty_hint, page_title
 
 _STATUS_LABELS = {
     RunStatus.PENDING: "待执行",
@@ -64,6 +64,10 @@ def TestView():
 
     run = run_store.get_current()
 
+    def on_stop(e):
+        run_control.request_cancel()
+        set_tick(lambda prev: prev + 1)  # 立即刷新为“正在停止…”
+
     content: list[ft.Control] = [
         page_title("测试"),
     ]
@@ -74,17 +78,28 @@ def TestView():
         )
     else:
         done, total = run.progress
+        header_controls: list[ft.Control] = [
+            ft.Text(
+                f"计划：{run.plan_name}",
+                size=18,
+                weight=ft.FontWeight.BOLD,
+                expand=True,
+            ),
+            _status_text(run.status),
+        ]
+        if run.status in (RunStatus.PENDING, RunStatus.RUNNING):
+            cancelling = run_control.is_cancelled()
+            header_controls.append(
+                btn(
+                    "正在停止…" if cancelling else "停止执行",
+                    on_stop,
+                    color=ft.Colors.RED,
+                    disabled=cancelling,
+                )
+            )
         content.append(
             ft.Row(
-                [
-                    ft.Text(
-                        f"计划：{run.plan_name}",
-                        size=18,
-                        weight=ft.FontWeight.BOLD,
-                        expand=True,
-                    ),
-                    _status_text(run.status),
-                ],
+                header_controls,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
         )

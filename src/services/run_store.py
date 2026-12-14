@@ -135,10 +135,21 @@ def _append_line(run: PlanRun, line: str) -> None:
 
 
 def _log_file_path(run: PlanRun) -> str:
+    """本次运行的日志文件路径（调用方持有 _lock）。
+
+    同一秒内同一计划的多次运行会得到 ``_1``、``_2`` 后缀，
+    保证互不覆盖截断。
+    """
     stamp = run.started_at or datetime.now().isoformat(timespec="seconds")
     compact = "".join(ch for ch in stamp if ch.isdigit())[:14]
     compact = compact or datetime.now().strftime("%Y%m%d%H%M%S")
-    return str(LOG_DIR / f"{compact}_{paths.safe_name(run.plan_name or 'run')}.log")
+    base = f"{compact}_{paths.safe_name(run.plan_name or 'run')}"
+    candidate = LOG_DIR / f"{base}.log"
+    n = 1
+    while candidate.exists():
+        candidate = LOG_DIR / f"{base}_{n}.log"
+        n += 1
+    return str(candidate)
 
 
 def touch(run: PlanRun) -> None:

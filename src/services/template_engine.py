@@ -394,6 +394,10 @@ def _get_member(obj: Any, attr: str, undefined: Callable[[str], None]) -> Any:
             return obj[attr]
         undefined(attr)
         return None
+    # 对象属性访问：下划线开头（__class__ 等私有/魔术属性）一律不暴露给模板
+    if attr.startswith("_"):
+        undefined(attr)
+        return None
     if hasattr(obj, attr):
         return getattr(obj, attr)
     undefined(attr)

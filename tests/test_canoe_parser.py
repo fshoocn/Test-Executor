@@ -203,9 +203,18 @@ def _install_fake_py_canoe(
     loaded_full_name="",
     environments=None,
     attached=False,
+    running_before=None,
 ):
-    """把假 py_canoe.CANoe 会话塞进 sys.modules，返回取实例的函数。"""
+    """把假 py_canoe.CANoe 会话塞进 sys.modules，返回取实例的函数。
+
+    ``running_before`` 控制 :func:`canoe_parser._canoe_running` 的探测结果
+    （默认与 ``attached`` 一致）；解析只应按探测结果分支，不得把
+    ``attach_to_active_application`` 当作“是否在运行”的判据。
+    """
     holder = {}
+    if running_before is None:
+        running_before = attached
+    monkeypatch.setattr(canoe_parser, "_canoe_running", lambda: running_before)
 
     class FakeConfiguration:
         def __init__(self):
@@ -291,7 +300,8 @@ def test_parse_reads_after_load_completes_in_grace(monkeypatch):
 
 
 def test_parse_attaches_to_already_loaded_configuration(monkeypatch):
-    """目标工程已打开时不再调用 Open；解析后即使附着的是用户正在用的 CANoe 也会退出并释放 COM 口。"""
+    """目标工程已打开时不再调用 Open；解析完成关闭 CANoe（附着的实例也退出，
+    不残留被打开的工程），且全程不写回工程文件。"""
     target = str(Path("demo.cfg").resolve())
     get_app = _install_fake_py_canoe(
         monkeypatch,
@@ -305,9 +315,50 @@ def test_parse_attaches_to_already_loaded_configuration(monkeypatch):
 
     app = get_app()
     assert app.open_kwargs is None
-    assert app.quit_timeouts == [canoe_parser.QUIT_TIMEOUT_S]  # 解析结束必须退出，否则 COM 口被占用
+    assert app.quit_timeouts == [canoe_parser.QUIT_TIMEOUT_S]  # 解析结束关闭 CANoe
     assert script.cases[0].title == "Mod"
     assert app.application.configuration.reads == 1
+
+
+def test_parse_ignores_attach_probe_when_no_canoe_running(monkeypatch):
+    """CANoe 未运行时必须走自行打开流程：attach 探测可能自己拉起 CANoe
+    并自动恢复上次工程，绝不能误判为“已附着”而把工程留着不关。"""
+    get_app = _install_fake_py_canoe(
+        monkeypatch,
+        opened=True,
+        loaded_full_name=str(Path("demo.cfg").resolve()),
+        environments={"Env": FakeEnv([make_module("Mod", make_case("tc_1"))])},
+        attached=True,  # 模拟 attach 会“成功”（拉起 CANoe/恢复上次工程）
+        running_before=False,  # 但解析前 CANoe 并未在运行
+    )
+
+    script = parse_canoe_cfg(Path("demo.cfg"))
+
+    app = get_app()
+    assert app.open_kwargs is not None  # 走自行打开流程，不做附着读取
+    assert app.quit_timeouts == [canoe_parser.QUIT_TIMEOUT_S]  # 读取完成后关闭
+    assert script.cases[0].title == "Mod"
+
+
+def test_parse_refuses_to_hijack_running_canoe_with_other_project(monkeypatch):
+    """用户 CANoe 正使用其它工程时：不 Open 抢占（会替换用户工程）、不退出其
+    会话（中止解析且保持原状），只断开 COM 并报错。"""
+    from services import canoe_parser
+
+    get_app = _install_fake_py_canoe(
+        monkeypatch,
+        opened=True,
+        loaded_full_name="",  # 目标工程未加载
+        attached=True,
+    )
+
+    with pytest.raises(RuntimeError, match="正在运行"):
+        parse_canoe_cfg(Path("demo.cfg"))
+
+    app = get_app()
+    assert app.open_kwargs is None  # 不抢占用户打开的工程
+    assert app.quit_timeouts == []  # 不退出用户的 CANoe
+    assert app.application.closed  # 只断开 COM 会话
 
 
 def test_wait_configuration_loaded_uses_configuration_full_name(monkeypatch):
@@ -325,7 +376,7 @@ def test_wait_configuration_loaded_uses_configuration_full_name(monkeypatch):
     assert canoe_parser._wait_configuration_loaded(app, target, 0)
 
 
-# ---- 解析完成后必须退出 CANoe（不占 COM 口） ----
+# ---- 解析完成后必须退出 CANoe（附着的实例也退出，不残留打开的工程） ----
 
 
 def test_parse_quits_canoe_even_on_failure(monkeypatch):
@@ -351,7 +402,7 @@ def test_quit_canoe_falls_back_to_bare_quit_without_timeout_kw(monkeypatch):
         def quit(self):
             calls.append("quit")
 
-    canoe_parser._quit_canoe(LegacyCANoe())
+    canoe_parser.quit_canoe(LegacyCANoe())
     assert calls == ["quit"]
 
 
@@ -365,5 +416,19 @@ def test_quit_canoe_detaches_com_when_quit_fails():
         def quit(self, timeout=None):
             raise RuntimeError("com gone")
 
-    canoe_parser._quit_canoe(BrokenCANoe())
+    canoe_parser.quit_canoe(BrokenCANoe())
     assert closed == [True]
+
+
+def test_detach_canoe_never_quits():
+    """detach_canoe 只断开 COM 会话：不 quit、不影响用户的 CANoe 会话。"""
+    calls = []
+
+    class AttachedCANoe:
+        application = SimpleNamespace(close=lambda: calls.append("close"))
+
+        def quit(self, timeout=None):
+            calls.append("quit")
+
+    canoe_parser.detach_canoe(AttachedCANoe())
+    assert calls == ["close"]

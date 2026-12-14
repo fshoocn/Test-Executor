@@ -1,6 +1,6 @@
 import flet as ft
 
-from services import app_log
+from services import app_log, single_instance
 from views import NotifyView, PlanView, ScriptView, TaskView, TestView
 
 # (route path, nav label, icon) — index 0 is the index route "/"
@@ -79,7 +79,26 @@ def App():
 def main(page: ft.Page):
     app_log.setup()
     page.title = "冒烟测试"
+    try:
+        single_instance.acquire()
+    except RuntimeError as ex:  # 只允许一个执行器在线（多开争用 CANoe 与数据文件）
+        _show_startup_error(page, str(ex))
+        return
+    except Exception as ex:  # 防御：锁机制自身出错也不崩溃会话
+        app_log.get_logger(__name__).exception("单实例锁获取失败")
+        _show_startup_error(page, f"单实例锁获取失败，启动中止：{type(ex).__name__}: {ex}")
+        return
     page.render_views(App)
+
+
+def _show_startup_error(page: ft.Page, message: str) -> None:
+    page.show_dialog(
+        ft.AlertDialog(
+            modal=True,
+            title=ft.Text("无法启动"),
+            content=ft.Text(message, selectable=True),
+        )
+    )
 
 
 if __name__ == "__main__":

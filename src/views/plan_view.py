@@ -337,6 +337,14 @@ def PlanView():
         set_draft_index(None)
         set_show_errors(False)
 
+    def launch_run(plan):
+        try:
+            plan_runner.start_plan_run(plan, tasks)
+        except RuntimeError as ex:  # 服务层互斥兜底（界面已先检查）
+            show_message(str(ex))
+            return
+        ft.context.page.navigate("/")  # 跳到测试页查看执行情况
+
     def start_run(index):
         if run_store.is_running():
             show_message("已有计划正在执行，请等待完成后再发起。")
@@ -345,8 +353,19 @@ def PlanView():
         if not plan.task_names:
             show_message("该计划未选择测试任务。")
             return
-        plan_runner.start_plan_run(plan, tasks)
-        ft.context.page.navigate("/")  # 跳到测试页查看执行情况
+        missing = [n for n in plan.task_names if n not in {t.name for t in tasks}]
+        if missing:
+            # 缺失任务不再静默跳过：执行时标记为失败，这里先让用户知情
+            confirm_dialog(
+                "计划引用的任务已不存在（可能已被删除或重命名）：\n"
+                + "、".join(missing)
+                + "\n执行时它们将标记为失败。仍要执行吗？",
+                lambda: launch_run(plan),
+                title="存在缺失任务",
+                confirm_label="仍然执行",
+            )
+            return
+        launch_run(plan)
 
     def on_delete_request(index):
         def confirm():

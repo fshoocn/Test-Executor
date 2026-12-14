@@ -325,7 +325,7 @@ def _discover_row(draft, discovered, cb):
 
 def _task_form(
     title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets,
-    discovered, show_errors, cb,
+    discovered, timeout_text, show_errors, cb,
 ):
     """新增/编辑任务的表单。"""
     script_index = _find_script_index(scripts, draft)
@@ -391,6 +391,13 @@ def _task_form(
                         value=draft.description,
                         expand=True,
                         on_change=lambda e: cb["field"]("description", e),
+                    ),
+                    ft.TextField(
+                        label="执行超时（秒）",
+                        value=timeout_text,
+                        width=180,
+                        hint_text="留空=默认 3600，0=不限制",
+                        on_change=lambda e: cb["timeout_change"](e),
                     ),
                 ],
                 spacing=12,
@@ -487,6 +494,7 @@ def TaskView():
     draft, set_draft = ft.use_state(None)
     draft_index, set_draft_index = ft.use_state(None)
     show_errors, set_show_errors = ft.use_state(False)
+    timeout_text, set_timeout_text = ft.use_state("")  # 执行超时输入（空=默认值）
     discovered, set_discovered = ft.use_state([])  # 脚本目录 pytest --help 发现的选项
 
     scripts = script_store.get_scripts()
@@ -513,6 +521,7 @@ def TaskView():
         set_tag_filter("")
         set_draft_index(None)
         set_show_errors(False)
+        set_timeout_text("")
         set_discovered([])
         set_draft(Task())
 
@@ -524,6 +533,7 @@ def TaskView():
         set_tag_filter("")
         set_draft_index(index)
         set_show_errors(False)
+        set_timeout_text("" if task.timeout_s is None else str(task.timeout_s))
         set_discovered([])
         set_draft(
             replace(
@@ -542,23 +552,53 @@ def TaskView():
         if not draft.name.strip() or not draft.script_path.strip():
             set_show_errors(True)  # 必填项未填写：显示错误提示
             return
-        task = replace(draft, name=draft.name.strip())
-        if draft_index is None:
-            task_store.add_task(task)
+        # 执行超时：留空=默认值，0=不限制，必须为非负整数
+        raw_timeout = (timeout_text or "").strip()
+        if raw_timeout == "":
+            timeout_s = None
         else:
-            task_store.update_task(draft_index, task)
+            try:
+                timeout_s = int(raw_timeout)
+            except ValueError:
+                show_message(f"执行超时必须为整数（秒）：{raw_timeout}", title="保存失败")
+                return
+            if timeout_s < 0:
+                show_message("执行超时不能为负数（秒）", title="保存失败")
+                return
+        task = replace(draft, name=draft.name.strip(), timeout_s=timeout_s)
+        try:
+            if draft_index is None:
+                task_store.add_task(task)
+            else:
+                task_store.update_task(draft_index, task)
+        except ValueError as ex:  # 任务名查重失败
+            show_message(str(ex), title="保存失败")
+            return
         set_tasks(task_store.get_tasks())
         set_draft(None)
         set_draft_index(None)
         set_show_errors(False)
 
     def on_delete_request(index):
-        def confirm():
-            task_store.delete_task(index)
-            set_tasks(task_store.get_tasks())
+        refs = task_store.find_task_references(index)
 
+        def confirm():
+            affected = task_store.delete_task_with_refs(index)
+            set_tasks(task_store.get_tasks())
+            if affected:
+                show_message(
+                    "已删除任务，并从以下计划中移除该任务（计划保留）：\n" + "、".join(affected),
+                    title="删除完成",
+                )
+
+        warn = ""
+        if refs:
+            warn = (
+                f"\n该任务被 {len(refs)} 个计划引用：{'、'.join(refs)}。"
+                "删除后将从这些计划中移除该任务（计划保留）。"
+            )
         confirm_dialog(
-            f"确定删除任务“{tasks[index].name}”吗？此操作不可恢复。",
+            f"确定删除任务“{tasks[index].name}”吗？此操作不可恢复。{warn}",
             confirm,
             title="删除任务",
         )
@@ -567,6 +607,9 @@ def TaskView():
 
     def on_field(field, e):
         set_draft(replace(draft, **{field: e.control.value or ""}))
+
+    def on_timeout_change(e):
+        set_timeout_text(e.control.value or "")
 
     def on_script_select(e):
         key = e.control.value
@@ -677,6 +720,7 @@ def TaskView():
 
     cb = {
         "field": on_field,
+        "timeout_change": on_timeout_change,
         "script": on_script_select,
         "case_select": on_case_select,
         "batch": on_batch,
@@ -733,6 +777,7 @@ def TaskView():
                 all_tags,
                 all_sets,
                 discovered,
+                timeout_text,
                 show_errors,
                 cb,
             )

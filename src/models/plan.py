@@ -40,6 +40,46 @@ class TestPlan:
         """任务执行失败后的处理方案（未设置时默认停止后续测试）。"""
         return self.task_failure.get(task_name, FailureAction.STOP)
 
+    def drop_task(self, name: str) -> bool:
+        """移除对某任务的全部引用（任务删除时由 task_store 调用），返回是否有改动。"""
+        changed = False
+        if name in self.task_names:
+            self.task_names = [n for n in self.task_names if n != name]
+            changed = True
+        if name in self.task_failure:
+            del self.task_failure[name]
+            changed = True
+        if name in self.overrides:
+            del self.overrides[name]
+            changed = True
+        return changed
+
+    def rename_task(self, old: str, new: str) -> bool:
+        """任务改名时同步更新引用（task_names/失败策略/参数覆盖），返回是否有改动。"""
+        if old == new:
+            return False
+        changed = old in self.task_names or old in self.task_failure or old in self.overrides
+        self.task_names = [new if n == old else n for n in self.task_names]
+        if old in self.task_failure:
+            self.task_failure[new] = self.task_failure.pop(old)
+        if old in self.overrides:
+            self.overrides[new] = self.overrides.pop(old)
+        return changed
+
+    def drop_notify_channel(self, name: str) -> bool:
+        """移除对某通知渠道的引用（渠道删除时由 notify_store 调用），返回是否有改动。"""
+        if name in self.notify_channels:
+            self.notify_channels = [n for n in self.notify_channels if n != name]
+            return True
+        return False
+
+    def rename_notify_channel(self, old: str, new: str) -> bool:
+        """通知渠道改名时同步更新引用，返回是否有改动。"""
+        if old == new or old not in self.notify_channels:
+            return False
+        self.notify_channels = [new if n == old else n for n in self.notify_channels]
+        return True
+
     def to_dict(self) -> dict:
         return {
             "name": self.name,

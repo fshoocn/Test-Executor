@@ -208,10 +208,14 @@ def NotifyView():
         except TemplateError as ex:
             show_message(f"消息模板有误，请修正后再保存：\n{ex}", title="模板错误")
             return
-        if draft_index is None:
-            notify_store.add_channel(channel)
-        else:
-            notify_store.update_channel(draft_index, channel)
+        try:
+            if draft_index is None:
+                notify_store.add_channel(channel)
+            else:
+                notify_store.update_channel(draft_index, channel)
+        except ValueError as ex:  # 渠道名查重失败
+            show_message(str(ex), title="保存失败")
+            return
         refresh()
         set_draft(None)
         set_draft_index(None)
@@ -269,12 +273,25 @@ def NotifyView():
         show_message(msg, title="发送成功" if ok else "发送失败")
 
     def on_delete_request(index):
-        def confirm():
-            notify_store.delete_channel(index)
-            refresh()
+        refs = notify_store.find_channel_references(index)
 
+        def confirm():
+            affected = notify_store.delete_channel_with_refs(index)
+            refresh()
+            if affected:
+                show_message(
+                    "已删除渠道，并从以下计划的通知渠道中移除（计划保留）：\n" + "、".join(affected),
+                    title="删除完成",
+                )
+
+        warn = ""
+        if refs:
+            warn = (
+                f"\n该渠道被 {len(refs)} 个计划引用：{'、'.join(refs)}。"
+                "删除后将从这些计划的通知渠道中移除（计划保留）。"
+            )
         confirm_dialog(
-            f"确定删除“{channels[index].name or '未命名渠道'}”吗？此操作不可恢复。",
+            f"确定删除“{channels[index].name or '未命名渠道'}”吗？此操作不可恢复。{warn}",
             confirm,
             title="删除通知渠道",
         )

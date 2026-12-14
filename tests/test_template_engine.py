@@ -30,6 +30,19 @@ def test_nested_attribute_and_index_access():
     assert render("{{ task.name }}/{{ task.cases[1] }}", context) == "任务A/c2"
 
 
+def test_private_object_attributes_are_not_exposed():
+    """对象私有/魔术属性（__class__ 等）不得暴露给模板；dict 数据键不受影响。"""
+    class Obj:
+        __test__ = False
+        secret = "ok"
+        _hidden = "no"
+
+    assert render("{{ o.secret }}", {"o": Obj()}) == "ok"
+    assert render("{{ o.__class__ }}", {"o": Obj()}) == ""
+    assert render("{{ o._hidden }}", {"o": Obj()}) == ""
+    assert render("{{ d._k }}", {"d": {"_k": "v"}}) == "v"
+
+
 def test_undefined_variable_renders_empty():
     assert render("[{{ missing }}]", {}) == "[]"
 

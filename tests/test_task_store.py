@@ -1,7 +1,11 @@
-"""任务实体序列化与持久化的测试。"""
+"""任务实体序列化与持久化的测试：查重、改名传播、删除清理计划引用。"""
 
-from models import ParamKind, ParamSource, Task, TaskParam
-from services import task_store
+from dataclasses import replace
+
+import pytest
+
+from models import FailureAction, ParamKind, ParamSource, Task, TaskParam, TestPlan
+from services import plan_store, task_store
 from services.json_store import JsonListStore
 
 
@@ -22,12 +26,34 @@ def _sample_task() -> Task:
             ),
             TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true"),
         ],
+        timeout_s=600,
+    )
+
+
+def _fresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        task_store,
+        "_store",
+        JsonListStore(tmp_path / "tasks.json", Task.from_dict),
+    )
+    monkeypatch.setattr(
+        plan_store,
+        "_store",
+        JsonListStore(tmp_path / "plans.json", TestPlan.from_dict),
     )
 
 
 def test_task_round_trip():
     task = _sample_task()
     assert Task.from_dict(task.to_dict()) == task
+
+
+def test_legacy_task_without_timeout_uses_default():
+    """旧版存档无 timeout_s 字段：回退默认超时（不是不限制）。"""
+    task = Task.from_dict({"name": "old"})
+    assert task.timeout_s is None
+    assert task.effective_timeout_s == 3600
+    assert Task.from_dict({"name": "t", "timeout_s": 0}).effective_timeout_s == 0
 
 
 def test_legacy_param_kind_falls_back_to_default():
@@ -38,22 +64,70 @@ def test_legacy_param_kind_falls_back_to_default():
 
 
 def test_task_store_persists_across_reload(tmp_path, monkeypatch):
-    def fresh():
-        monkeypatch.setattr(
-            task_store,
-            "_store",
-            JsonListStore(tmp_path / "tasks.json", Task.from_dict),
-        )
-
-    fresh()
+    _fresh(tmp_path, monkeypatch)
     task_store.add_task(_sample_task())
     task_store.update_task(0, _sample_task())
     assert [t.name for t in task_store.get_tasks()] == ["登录冒烟"]
 
     # 模拟应用重启：全新实例应从磁盘恢复
-    fresh()
+    _fresh(tmp_path, monkeypatch)
     assert task_store.get_tasks() == [_sample_task()]
 
     task_store.delete_task(0)
-    fresh()
+    _fresh(tmp_path, monkeypatch)
     assert task_store.get_tasks() == []
+
+
+def test_add_task_rejects_duplicate_names(tmp_path, monkeypatch):
+    """任务名查重：计划按名字引用任务，重名会互相覆盖执行对象。"""
+    _fresh(tmp_path, monkeypatch)
+    task_store.add_task(_sample_task())
+    task_store.add_task(replace(_sample_task(), name="登录冒烟B"))
+
+    with pytest.raises(ValueError, match="已存在"):
+        task_store.add_task(replace(_sample_task(), name="登录冒烟"))
+    with pytest.raises(ValueError, match="已存在"):
+        task_store.update_task(1, replace(_sample_task(), name="登录冒烟"))
+    task_store.update_task(1, replace(_sample_task(), name="登录冒烟B"))  # 改回自身不算重名
+    assert len(task_store.get_tasks()) == 2
+
+
+def test_rename_task_updates_plan_references(tmp_path, monkeypatch):
+    """任务改名同步更新计划引用（任务列表/失败策略/参数覆盖）。"""
+    _fresh(tmp_path, monkeypatch)
+    task_store.add_task(_sample_task())
+    plan_store.add_plan(TestPlan(
+        name="P1",
+        task_names=["登录冒烟", "其它任务"],
+        task_failure={"登录冒烟": FailureAction.STOP},
+        overrides={"登录冒烟": {"env:BASE_URL": "http://x"}},
+    ))
+
+    task_store.update_task(0, replace(_sample_task(), name="登录冒烟V2"))
+
+    plan = plan_store.get_plans()[0]
+    assert plan.task_names == ["登录冒烟V2", "其它任务"]
+    assert "登录冒烟V2" in plan.task_failure and "登录冒烟" not in plan.task_failure
+    assert "登录冒烟V2" in plan.overrides and "登录冒烟" not in plan.overrides
+
+
+def test_delete_task_with_refs_removes_plan_references(tmp_path, monkeypatch):
+    """删除任务被计划引用时：从计划中移除该任务（计划保留），返回受影响计划名。"""
+    _fresh(tmp_path, monkeypatch)
+    task_store.add_task(_sample_task())
+    plan_store.add_plan(TestPlan(
+        name="P1",
+        task_names=["登录冒烟"],
+        task_failure={"登录冒烟": FailureAction.STOP},
+        overrides={"登录冒烟": {"env:BASE_URL": "http://x"}},
+    ))
+    plan_store.add_plan(TestPlan(name="P2", task_names=["其它任务"]))
+
+    assert task_store.find_task_references(0) == ["P1"]
+    affected = task_store.delete_task_with_refs(0)
+
+    assert affected == ["P1"]
+    assert task_store.get_tasks() == []
+    p1, p2 = plan_store.get_plans()
+    assert p1.task_names == [] and p1.task_failure == {} and p1.overrides == {}
+    assert p2.task_names == ["其它任务"]  # 未引用的计划不受影响

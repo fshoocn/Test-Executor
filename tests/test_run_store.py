@@ -36,3 +36,15 @@ def test_run_log_file_written_and_persisted(monkeypatch, tmp_path):
 def test_plan_run_log_file_roundtrip():
     run = PlanRun(plan_name="P", log_file="a/b.log")
     assert PlanRun.from_dict(run.to_dict()).log_file == "a/b.log"
+
+
+def test_run_log_file_unique_within_same_second(monkeypatch, tmp_path):
+    """同一秒内同计划的两次运行不得共用（互相截断）日志文件。"""
+    _fresh(monkeypatch, tmp_path)
+    r1 = PlanRun(plan_name="P1", started_at="2026-12-08T10:00:00")
+    r2 = PlanRun(plan_name="P1", started_at="2026-12-08T10:00:00")
+    run_store.begin(r1)
+    run_store.begin(r2)
+
+    assert r1.log_file != r2.log_file
+    assert Path(r1.log_file).is_file() and Path(r2.log_file).is_file()

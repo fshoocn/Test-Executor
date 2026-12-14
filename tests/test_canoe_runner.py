@@ -9,10 +9,19 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from models import ExecResult, Task
-from services import canoe_runner
+from services import canoe_parser, canoe_runner
+
+
+@pytest.fixture(autouse=True)
+def _canoe_not_running(monkeypatch):
+    """默认桩掉“CANoe 是否在运行”探测：测试不得依赖台架真实状态。"""
+    monkeypatch.setattr(canoe_parser, "_canoe_running", lambda: False)
+    yield
 
 
 class FakeApp:
@@ -197,14 +206,33 @@ def test_run_canoe_task_end_to_end(monkeypatch, tmp_path):
     assert kinds[-1] == "quit"
 
 
-def test_run_canoe_task_quits_running_canoe_before_start(monkeypatch, tmp_path):
-    """任务开始前附着到正在运行的 CANoe 并退出（关闭所有工程、释放 COM 口），再打开新会话。"""
+def test_run_canoe_task_aborts_when_canoe_running(monkeypatch, tmp_path):
+    """默认不触碰用户的 CANoe：发现正在运行的 CANoe 时直接中止任务，
+    绝不强制退出、绝不执行任何测试模块、也不创建任何 COM 会话。"""
+    monkeypatch.setattr(canoe_parser, "_canoe_running", lambda: True)
     monkeypatch.setattr(canoe_runner, "STOP_INTERVAL_S", 0)
     monkeypatch.setattr("os.path.isfile", lambda p: True)
     monkeypatch.setattr(canoe_runner, "_canoe_log_dir", lambda task: str(tmp_path))
 
     app = FakeApp(results={"Mod A": _result([{"name": "c1", "verdict": 1}])})
-    app.attached = True
+    fake_mod = types.ModuleType("py_canoe")
+    fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
+    monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
+
+    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)
+
+    assert app.calls == []  # 探测不创建 COM 会话；不 quit 用户的 CANoe、不执行任何模块
+    assert not res.ok and "正在运行" in res.message
+
+
+def test_run_canoe_task_stops_on_cancel(monkeypatch, tmp_path):
+    """取消后不再启动任何测试模块，任务结果标记取消原因。"""
+    monkeypatch.setattr(canoe_runner, "STOP_INTERVAL_S", 0)
+    monkeypatch.setattr("os.path.isfile", lambda p: True)
+    monkeypatch.setattr(canoe_runner, "_canoe_log_dir", lambda task: str(tmp_path))
+    monkeypatch.setattr(canoe_runner.run_control, "is_cancelled", lambda: True)
+
+    app = FakeApp(results={"Mod A": _result([{"name": "c1", "verdict": 1}])})
     fake_mod = types.ModuleType("py_canoe")
     fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
     monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
@@ -212,9 +240,8 @@ def test_run_canoe_task_quits_running_canoe_before_start(monkeypatch, tmp_path):
     res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)
 
     kinds = [c[0] for c in app.calls]
-    assert kinds[:2] == ["attach", "quit"]
-    assert kinds.index("quit") < kinds.index("open")
-    assert res.ok
+    assert "execute" not in kinds  # 取消后不启动任何测试模块
+    assert not res.ok and "已取消" in res.message
 
 
 def test_run_canoe_task_quits_canoe_when_module_fails(monkeypatch, tmp_path):

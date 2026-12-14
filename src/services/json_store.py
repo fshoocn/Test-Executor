@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -20,13 +22,18 @@ logger = app_log.get_logger(__name__)
 
 
 class JsonListStore:
-    """元素为实体对象的 JSON 数组存档（懒加载、损坏自恢复）。"""
+    """元素为实体对象的 JSON 数组存档（懒加载、损坏自恢复、原子写入）。
+
+    所有读写在实例级锁内进行（执行线程与 UI 线程可能并发访问）；
+    保存先写临时文件再 ``os.replace``，写入中途崩溃不会留下半截存档。
+    """
 
     def __init__(self, file: Path, from_dict: Callable[[dict], Any]):
         self.file = Path(file)
         self._from_dict = from_dict
         self._items: list[Any] = []
         self._loaded = False
+        self._lock = threading.RLock()
 
     def _ensure_loaded(self) -> None:
         if self._loaded:
@@ -43,33 +50,40 @@ class JsonListStore:
 
     def _save(self) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
-        self.file.write_text(
+        tmp = self.file.with_name(self.file.name + ".tmp")
+        tmp.write_text(
             json.dumps(
                 [item.to_dict() for item in self._items], ensure_ascii=False, indent=2
             ),
             encoding="utf-8",
         )
+        os.replace(tmp, self.file)  # 原子替换：崩溃时存档保持完整（最多丢最后一次写）
 
     def list(self) -> list[Any]:
         """全部元素（副本）。"""
-        self._ensure_loaded()
-        return list(self._items)
+        with self._lock:
+            self._ensure_loaded()
+            return list(self._items)
 
     def get(self, index: int) -> Any:
-        self._ensure_loaded()
-        return self._items[index]
+        with self._lock:
+            self._ensure_loaded()
+            return self._items[index]
 
     def add(self, item: Any) -> None:
-        self._ensure_loaded()
-        self._items.append(item)
-        self._save()
+        with self._lock:
+            self._ensure_loaded()
+            self._items.append(item)
+            self._save()
 
     def update(self, index: int, item: Any) -> None:
-        self._ensure_loaded()
-        self._items[index] = item
-        self._save()
+        with self._lock:
+            self._ensure_loaded()
+            self._items[index] = item
+            self._save()
 
     def delete(self, index: int) -> None:
-        self._ensure_loaded()
-        del self._items[index]
-        self._save()
+        with self._lock:
+            self._ensure_loaded()
+            del self._items[index]
+            self._save()

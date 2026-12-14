@@ -41,8 +41,20 @@ def save_imported_script(script: Script) -> int:
 
 
 def update_script(index: int, script: Script) -> None:
-    """替换指定位置的脚本并保存。"""
+    """替换指定位置的脚本并保存。
+
+    脚本改名/路径变化时同步更新引用它的任务（script_name/script_path），
+    避免任务表单因引用失配而不回显。
+    """
+    old = _store.get(index)
     _store.update(index, script)
+    if (old.name, str(old.path or "")) != (script.name, str(script.path or "")):
+        new_path = str(script.path) if script.path is not None else ""
+        for i, task in enumerate(task_store.get_tasks()):
+            if _task_uses_script(task, old):
+                task_store.update_task(
+                    i, replace(task, script_name=script.name, script_path=new_path)
+                )
 
 
 def delete_script(index: int) -> None:

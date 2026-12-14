@@ -14,6 +14,15 @@
 Passed=通过、其它=失败；勾选用例在结果中缺失只告警不算失败；
 任务成功 = 无失败且有通过（跳过不算）。
 
+默认绝不触碰用户的 CANoe 会话：任务开始前若发现正在运行的 CANoe，
+直接中止任务并提示用户先关闭（不强制退出、不丢弃未保存修改、不修改
+任何已打开的工程）。本程序自行打开的实例在任务结束时退出，且通过
+``set_configuration_modified(False)`` + ``auto_save=False`` 保证不把
+任何改动写回 .cfg 工程文件。
+
+执行过程中响应取消（测试页“停止执行”）与任务超时（Task.timeout_s），
+在测试模块之间检查并提前结束。
+
 全链路以 ``[CANOE]`` 打点；py_canoe 自身日志与会话日志写到
 ``data/canoe_logs/<任务名>/``（锚定代码目录 data/，不随启动 CWD 漂移）。
 """
@@ -28,7 +37,7 @@ from pathlib import Path
 from typing import Callable
 
 from models import ExecResult
-from services import app_log, paths
+from services import app_log, paths, run_control
 
 logger = app_log.get_logger(__name__)
 
@@ -50,7 +59,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
 
     返回 ExecResult；成功 = 无失败且有通过（跳过的未勾选用例不计）。
     """
-    from services.canoe_parser import create_canoe_session  # 延迟导入，避免非 CANoe 任务也加载 COM
+    from services.canoe_parser import create_canoe_session, quit_canoe  # 延迟导入，避免非 CANoe 任务也加载 COM
 
     cfg = task.script_path
     slog = _session_logger(task, plan_log)
@@ -70,9 +79,24 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
     fail_details: list[str] = []
     app = None
     try:
-        _close_running_canoe(slog)
+        if not _ensure_canoe_idle(slog):
+            return ExecResult(
+                ok=False,
+                message="检测到 CANoe 正在运行：默认不关闭/不修改用户的 CANoe 会话，已中止任务。请先关闭 CANoe 后重试。",
+            )
         app = create_canoe_session(log_dir)
+        timeout_s = task.effective_timeout_s
+        if timeout_s > 0:
+            slog(f"任务超时限制: {timeout_s} 秒（0=不限制）")
+        deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
+        abort_reason = ""
         for module_name, case_names in plan.items():
+            if run_control.is_cancelled():
+                abort_reason = "任务已取消"
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                abort_reason = f"任务超时（限制 {timeout_s} 秒）"
+                break
             res = _run_one_module(app, cfg, module_name, case_names, params, slog)
             passed += res.passed
             failed += res.failed
@@ -81,10 +105,12 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
                 report_paths.append(res.report_path)
             if res.failed:
                 fail_details.append(res.message)
-        ok = failed == 0 and passed > 0
+        ok = failed == 0 and passed > 0 and not abort_reason
         message = f"通过 {passed} / 失败 {failed} / 参与用例 {total}"
         if fail_details:
             message += f"；失败明细: {'; '.join(fail_details)}"
+        if abort_reason:
+            message = f"{abort_reason}，已跳过剩余测试模块；{message}"
         slog(f"==== CANoe 任务结束：{'通过' if ok else '失败'}（{message}）")
         return ExecResult(
             ok=ok, passed=passed, failed=failed, total=total,
@@ -103,30 +129,33 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             log_dir=log_dir,
         )
     finally:
-        # 任务结束必须完全放开 CANoe 控制器（退出 CANoe），否则后续 pytest 任务
-        # 的 Open 会因 COM 口被占用而失败；下个 CANoe 任务需要时再重新打开。
+        # app 只可能是本程序打开的实例（有用户 CANoe 在运行时已提前中止），
+        # 退出它不影响用户会话；set_configuration_modified(False) + open 时的
+        # auto_save=False 保证不把勾选等改动写回 .cfg 工程文件（默认不修改工程）。
+        # 必须完全放开 CANoe 控制器（退出 CANoe），否则后续 CANoe 任务的
+        # Open 会因 COM 口被占用而失败。
         if app is not None:
-            # 参考脚本不清理；UI 工具会反复运行，需防止勾选写回 cfg
             # py_canoe 的 CANoe 只有 quit() 没有 close()；且属性访问在 _safe_call
             # 求值参数时就会抛 AttributeError，接不住，故不可写 _safe_call(app.close, ...)
             _safe_call(app.set_configuration_modified, False, slog=slog)
-            _quit_canoe(app, slog)
+            quit_canoe(app, slog)
         slog(f"CANoe 任务耗时 {time.time() - started:.1f}s")
 
 
-def _close_running_canoe(slog: Log) -> None:
-    """任务开始前获取 CANoe 控制权并关闭所有工程：附着到正在运行的 CANoe 后退出，释放 COM 口。
+def _ensure_canoe_idle(slog: Log) -> bool:
+    """确认没有用户正在使用的 CANoe；默认绝不关闭/修改用户的 CANoe 会话。
 
-    没有正在运行的 CANoe（attach 返回 False）时直接返回。附着失败的异常由 py_canoe 记录并返回 False。
+    用 :func:`canoe_parser._canoe_running` 探测（只查不启动，绝不会因
+    探测拉起 CANoe）：正在运行时返回 False（调用方中止任务并提示用户
+    先关闭）；没有运行中的 CANoe 时返回 True。
     """
-    from services.canoe_parser import create_canoe_session
+    from services.canoe_parser import _canoe_running
 
-    probe = create_canoe_session()
-    if not probe.attach_to_active_application():
-        slog("未发现正在运行的 CANoe，无需关闭")
-        return
-    slog("发现正在运行的 CANoe，退出以关闭所有工程并释放 COM 口")
-    _quit_canoe(probe, slog)
+    if _canoe_running():
+        slog("!! 检测到 CANoe 正在运行：不关闭、不修改用户的 CANoe 会话，任务中止")
+        return False
+    slog("未发现正在运行的 CANoe，继续执行")
+    return True
 
 
 
@@ -184,9 +213,9 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
     if report_path:
         slog(f"模块 [{module_name}] 测试报告: {report_path}")
 
-    # 停止测量并等待（参考 run() 收尾）
+    # 停止测量并等待（参考 run() 收尾；等待可被取消打断）
     app.stop_measurement(timeout=COM_TIMEOUT_S)
-    time.sleep(STOP_INTERVAL_S)
+    _interruptible_sleep(STOP_INTERVAL_S)
 
     message = (
         f"模块 {module_name}（判定 {verdict_name}）：通过 {passed} / 失败 {failed}"
@@ -254,18 +283,13 @@ def _set_env_vars(app, params, slog) -> None:
             slog(f"!! 设置环境变量 {p.name} 失败: {type(ex).__name__}: {ex}")
 
 
-def _quit_canoe(app, slog: Log) -> None:
-    """退出 CANoe（兼容不同 py_canoe 版本的 quit 签名：带/不带 timeout 参数）。"""
-    try:
-        app.quit(timeout=COM_TIMEOUT_S)
-        return
-    except TypeError:
-        pass  # 旧版 quit() 不接受 timeout，回退裸调用
-    except Exception as ex:
-        logger.exception("quit(timeout) 失败")
-        slog(f"（容错）quit 失败: {type(ex).__name__}: {ex}")
-        return
-    _safe_call(app.quit, slog=slog)
+def _interruptible_sleep(seconds: float) -> None:
+    """可被取消打断的等待（stop_measurement 后的固定间隔）。"""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if run_control.is_cancelled():
+            return
+        time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
 
 
 def _safe_call(fn, *args, slog: Log | None = None) -> bool:

@@ -67,9 +67,17 @@ def _enum_or(enum_cls, raw, default):
         return default
 
 
+DEFAULT_TIMEOUT_S = 3600
+"""任务默认执行超时（秒）：超时后强制终止，避免用例挂起卡住整个计划。"""
+
+
 @dataclass
 class Task:
-    """任务：名字、描述、关联的一个脚本、筛选用例、环境变量参数。"""
+    """任务：名字、描述、关联的一个脚本、筛选用例、环境变量参数。
+
+    ``timeout_s`` 为执行超时（秒）：``None`` 表示使用默认值
+    （:data:`DEFAULT_TIMEOUT_S`），``0`` 表示不限制。
+    """
 
     name: str = ""
     description: str = ""
@@ -77,6 +85,12 @@ class Task:
     script_path: str = ""  # 关联脚本的路径（在 script_store 中定位脚本）
     case_keys: list[str] = field(default_factory=list)  # 筛选的用例（"文件/类/用例名"）
     params: list[TaskParam] = field(default_factory=list)
+    timeout_s: int | None = None  # 执行超时（秒）；None=默认值，0=不限制
+
+    @property
+    def effective_timeout_s(self) -> int:
+        """实际生效的超时秒数（``0`` 表示不限制）。"""
+        return DEFAULT_TIMEOUT_S if self.timeout_s is None else self.timeout_s
 
     def to_dict(self) -> dict:
         return {
@@ -86,10 +100,16 @@ class Task:
             "script_path": self.script_path,
             "case_keys": list(self.case_keys),
             "params": [p.to_dict() for p in self.params],
+            "timeout_s": self.timeout_s,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "Task":
+        timeout_s = data.get("timeout_s")
+        try:
+            timeout_s = int(timeout_s) if timeout_s is not None else None
+        except (TypeError, ValueError):
+            timeout_s = None
         return cls(
             name=data.get("name", ""),
             description=data.get("description", ""),
@@ -97,4 +117,5 @@ class Task:
             script_path=data.get("script_path", ""),
             case_keys=list(data.get("case_keys", [])),
             params=[TaskParam.from_dict(p) for p in data.get("params", [])],
+            timeout_s=timeout_s,
         )

@@ -12,14 +12,17 @@
 
 from __future__ import annotations
 
+import queue
 import subprocess
+import threading
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
 from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam
-from services import app_log, paths, python_runtime
+from services import app_log, paths, python_runtime, run_control
 
 logger = app_log.get_logger(__name__)
 
@@ -125,6 +128,9 @@ class PytestExecutor:
         ]
         log(f"[PYTEST] 运行 pytest（{folder}），共 {len(node_ids) or '全部'} 个用例目标")
         log(f"[PYTEST] 执行命令: {subprocess.list2cmdline(cmd)}")
+        timeout_s = task.effective_timeout_s
+        if timeout_s > 0:
+            log(f"[PYTEST] 执行超时限制: {timeout_s} 秒（任务设置，0=不限制）")
         proc = subprocess.Popen(
             cmd,
             cwd=str(folder),
@@ -136,15 +142,21 @@ class PytestExecutor:
             env=env,
         )
         assert proc.stdout is not None
-        with open(output_path, "w", encoding="utf-8") as f_out:
-            for line in proc.stdout:
-                line = line.rstrip()
-                if line:
-                    log(f"  | {line}")
-                    f_out.write(line + "\n")
-        proc.wait()
+        stop_reason = self._pump_output(proc, output_path, log, timeout_s)
 
         total, passed, failed, skipped = self._parse_junit(xml_path)
+        if stop_reason:
+            message = f"任务{stop_reason}，已终止 pytest 进程"
+            log(f"[PYTEST] !! {message}")
+            return ExecResult(
+                ok=False,
+                passed=passed,
+                failed=failed,
+                total=total,
+                message=message,
+                report_path=str(xml_path),
+                log_dir=str(art_dir),
+            )
         ok = proc.returncode == 0
         log(
             f"[PYTEST] ==== pytest 任务结束：{'通过' if ok else '失败'}"
@@ -158,6 +170,55 @@ class PytestExecutor:
             report_path=str(xml_path),
             log_dir=str(art_dir),
         )
+
+    def _pump_output(self, proc, output_path: Path, log, timeout_s: int) -> str:
+        """持续读取子进程输出并监视超时/取消，返回停止原因（空串=正常结束）。
+
+        输出经后台线程入队，主循环以 0.5s 粒度轮询，保证用例无输出
+        （挂起）时也能响应超时与取消；触发后强制终止 pytest 进程。
+        """
+        line_q: queue.Queue = queue.Queue()
+
+        def _reader() -> None:
+            for raw in proc.stdout:
+                line_q.put(raw)
+            line_q.put(None)  # 结束哨兵
+
+        threading.Thread(target=_reader, daemon=True).start()
+        deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
+        stop_reason = ""
+        with open(output_path, "w", encoding="utf-8") as f_out:
+            while True:
+                if run_control.is_cancelled():
+                    stop_reason = "已取消"
+                    break
+                if deadline is not None and time.monotonic() >= deadline:
+                    stop_reason = f"超时（限制 {timeout_s} 秒）"
+                    break
+                try:
+                    line = line_q.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                line = line.rstrip()
+                if line:
+                    log(f"  | {line}")
+                    f_out.write(line + "\n")
+        if stop_reason:
+            self._terminate(proc, log)
+        proc.wait()
+        return stop_reason
+
+    def _terminate(self, proc, log) -> None:
+        """强制终止 pytest 子进程（先 terminate，5 秒后仍存活则 kill）。"""
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            log("[PYTEST] terminate 超时，强制结束进程")
+            proc.kill()
+            proc.wait()
 
     def _option_args(self, params, log) -> list[str]:
         """pytest 选项参数：开关为 true 时追加 ``--name``，键值非空时追加 ``--name=value``。"""

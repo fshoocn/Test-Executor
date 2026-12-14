@@ -1,6 +1,8 @@
-"""计划执行器的测试：失败处理策略、pytest 真实执行、结果模型。"""
+"""计划执行器的测试：失败处理策略、缺失任务、取消、pytest 真实执行、结果模型。"""
 
 from pathlib import Path
+
+import pytest
 
 from models import (
     ExecResult,
@@ -14,7 +16,7 @@ from models import (
     TaskResult,
     TestPlan,
 )
-from services import plan_runner, run_store
+from services import plan_runner, run_control, run_store
 
 
 def _fresh_store(tmp_path, monkeypatch):
@@ -22,6 +24,7 @@ def _fresh_store(tmp_path, monkeypatch):
     run_store._runs.clear()
     run_store._listeners.clear()
     run_store._loaded = False
+    run_control.reset()
 
 
 def _run_sync(plan, tasks, monkeypatch, fake):
@@ -179,3 +182,104 @@ def test_pytest_options_passed_to_command_line(tmp_path, monkeypatch):
     ]
     res = plan_runner._execute_task(Task(name="t", script_path=str(folder)), params, lambda l: None)
     assert res.ok and res.passed == 1
+
+
+def test_missing_task_marked_failed_and_applies_policy(tmp_path, monkeypatch):
+    """计划引用不存在的任务：显式标记失败（不静默跳过），默认策略停止后续。"""
+    _fresh_store(tmp_path, monkeypatch)
+    calls = []
+
+    def fake(task, params, log):
+        calls.append(task.name)
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    monkeypatch.setattr(plan_runner, "_execute_task", fake)
+    plan = TestPlan(name="P", task_names=["T1", "Ghost", "T2"])
+    run = PlanRun(
+        plan_name="P", status=RunStatus.RUNNING,
+        tasks=[TaskResult(name=n) for n in plan.task_names],
+    )
+    plan_runner._execute(run, plan, [Task(name="T1"), None, Task(name="T2")])
+
+    ghost = run.tasks[1]
+    assert ghost.status == RunStatus.FAILED
+    assert "不存在" in ghost.message
+    assert calls == ["T1"]  # 默认失败即停，T2 跳过
+    assert run.tasks[2].status == RunStatus.SKIPPED
+    assert run.status == RunStatus.FAILED
+
+
+def test_missing_task_continue_policy_runs_remaining(tmp_path, monkeypatch):
+    """缺失任务的失败处理为继续时，剩余任务照常执行。"""
+    _fresh_store(tmp_path, monkeypatch)
+    calls = []
+
+    def fake(task, params, log):
+        calls.append(task.name)
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    monkeypatch.setattr(plan_runner, "_execute_task", fake)
+    plan = TestPlan(
+        name="P",
+        task_names=["Ghost", "T2"],
+        task_failure={"Ghost": FailureAction.CONTINUE},
+    )
+    run = PlanRun(
+        plan_name="P", status=RunStatus.RUNNING,
+        tasks=[TaskResult(name=n) for n in plan.task_names],
+    )
+    plan_runner._execute(run, plan, [None, Task(name="T2")])
+
+    assert run.tasks[0].status == RunStatus.FAILED and "不存在" in run.tasks[0].message
+    assert calls == ["T2"]
+    assert run.status == RunStatus.FAILED  # 仍有失败任务
+
+
+def test_cancel_marks_remaining_skipped_and_run_stopped(tmp_path, monkeypatch):
+    """取消后当前任务记为已停止、剩余任务记为已取消，整体状态为已停止。"""
+    _fresh_store(tmp_path, monkeypatch)
+
+    def fake(task, params, log):
+        run_control.request_cancel()  # 第一个任务执行期间用户点了停止
+        return ExecResult(ok=False, message="已取消，已终止 pytest 进程")
+
+    monkeypatch.setattr(plan_runner, "_execute_task", fake)
+    names = ["T1", "T2", "T3"]
+    plan = TestPlan(name="P", task_names=names)
+    run = PlanRun(
+        plan_name="P", status=RunStatus.RUNNING,
+        tasks=[TaskResult(name=n) for n in names],
+    )
+    plan_runner._execute(run, plan, [Task(name=n) for n in names])
+    run_control.reset()
+
+    assert run.tasks[0].status == RunStatus.STOPPED  # 取消的当前任务不算失败
+    assert run.tasks[1].status == RunStatus.SKIPPED and run.tasks[1].message == "已取消"
+    assert run.tasks[2].status == RunStatus.SKIPPED and run.tasks[2].message == "已取消"
+    assert run.status == RunStatus.STOPPED
+
+
+def test_start_plan_run_refuses_concurrent_run(tmp_path, monkeypatch):
+    """服务层互斥：已有计划执行中时拒绝再次发起。"""
+    _fresh_store(tmp_path, monkeypatch)
+    run_store._runs.append(PlanRun(plan_name="X", status=RunStatus.RUNNING))
+
+    with pytest.raises(RuntimeError, match="已有计划正在执行"):
+        plan_runner.start_plan_run(TestPlan(name="P", task_names=[]), [])
+
+
+def test_unexpected_thread_error_marks_run_failed(tmp_path, monkeypatch):
+    """执行线程意外异常：运行兜底标记失败并收尾（绝不卡在“执行中”）。"""
+    _fresh_store(tmp_path, monkeypatch)
+
+    def boom(plan, task):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(plan_runner.plan_service, "task_run_params", boom)
+    plan = TestPlan(name="P", task_names=["T1"])
+    run = PlanRun(plan_name="P", status=RunStatus.RUNNING, tasks=[TaskResult(name="T1")])
+    plan_runner._execute(run, plan, [Task(name="T1")])
+
+    assert run.status == RunStatus.FAILED
+    assert run.finished_at
+    assert any("执行线程异常" in line for line in run.logs)

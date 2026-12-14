@@ -25,7 +25,12 @@ logger = app_log.get_logger(__name__)
 
 OPEN_TIMEOUT_S = 60  # 冷启动 CANoe + 大型工程加载的上限
 OPEN_GRACE_S = 15  # open 返回假值后的短加载宽限
-QUIT_TIMEOUT_S = 5  # quit 等待上限（预置退出标志后正常立即返回，失败最多再等 5s）
+QUIT_TIMEOUT_S = 30  # quit 等待上限（统一超时；原 runner/parser 两处不一致，已合并为一处）
+
+# _attach_loaded_configuration 的探测结果
+ATTACH_LOADED = "loaded"  # 已附着且目标工程已加载（可只读读取）
+ATTACH_NONE = "none"  # 没有正在运行的 CANoe，可由本程序打开
+ATTACH_BUSY = "busy"  # 已附着但目标工程未加载（用户正使用其它工程）
 
 
 class NoTestDataError(RuntimeError):
@@ -154,12 +159,14 @@ def _wait_configuration_loaded(app, cfg_path: Path, timeout: float) -> bool:
 _gen_py_cleaned = False
 
 
-def _quit_canoe(canoe) -> None:
+def quit_canoe(canoe, slog=None) -> None:
     """退出 CANoe、关闭工程并释放 COM 口（容错，不影响解析结果）。
 
-    仅 ``close()`` 断开 COM 会话不会关闭工程，CANoe 进程会一直占用 COM 口，
-    所以必须 ``quit()``。旧版 py_canoe 的 ``quit()`` 不接受 timeout 参数，
-    回退裸调用；退出失败时至少断开 COM 会话。
+    解析/执行收尾统一用它关闭 CANoe：py_canoe 的 quit 会先清除修改标志
+    （不保存），因此**工程文件不会被写回**。仅 ``close()`` 断开 COM 会话
+    不会关闭工程，CANoe 进程会一直占用 COM 口，所以必须 ``quit()``。
+    旧版 py_canoe 的 ``quit()`` 不接受 timeout 参数，回退裸调用；
+    退出失败时至少断开 COM 会话。
     """
     application = getattr(canoe, "application", None)
     try:
@@ -170,7 +177,20 @@ def _quit_canoe(canoe) -> None:
         return
     except Exception as ex:
         logger.warning("CANoe 退出失败，改为断开 COM 会话（%s: %s）", type(ex).__name__, ex, exc_info=True)
+        if slog:
+            slog(f"（容错）quit 失败，改为断开 COM 会话: {type(ex).__name__}: {ex}")
     _try(lambda: application.close(), what="断开 COM 会话 application.close")  # 退出失败：至少断开 COM 会话
+
+
+def detach_canoe(canoe) -> None:
+    """仅断开 COM 会话（不退出 CANoe、不关闭工程、不丢弃任何修改）。
+
+    只用于“不应对 CANoe 会话做任何事”的场景：执行前的空闲探测、
+    用户正使用其它工程时的解析中止。
+    """
+    application = getattr(canoe, "application", None)
+    if application is not None:
+        _try(lambda: application.close(), what="断开 COM 会话 application.close")
 
 
 def create_canoe_session(py_canoe_log_dir: str = ""):
@@ -192,30 +212,84 @@ def create_canoe_session(py_canoe_log_dir: str = ""):
         return CANoe(**kwargs)
 
 
-def _attach_loaded_configuration(canoe, cfg_path: Path) -> bool:
-    """尝试附着到已运行且已加载目标工程的 CANoe，返回是否可直接读取。"""
+def _attach_loaded_configuration(canoe, cfg_path: Path) -> str:
+    """探测正在运行的 CANoe 与目标工程的关系，返回 :data:`ATTACH_LOADED` /
+    :data:`ATTACH_NONE` / :data:`ATTACH_BUSY`。
+
+    仅做只读探测；正使用其它工程的 CANoe（ATTACH_BUSY）绝不能被
+    ``open()`` 抢占（会替换掉用户打开的工程）。
+    """
     try:
         if not canoe.attach_to_active_application():
             logger.info("未发现已运行的 CANoe 应用，改为打开工程")
-            return False
+            return ATTACH_NONE
     except Exception:
         logger.warning("附着 CANoe 异常，改为打开工程", exc_info=True)
-        return False
+        return ATTACH_NONE
     if _wait_configuration_loaded(canoe, cfg_path, 1):
+        return ATTACH_LOADED
+    logger.info("已附着到 CANoe，但目标工程未加载（用户正使用其它工程）")
+    return ATTACH_BUSY
+
+
+def _canoe_running() -> bool:
+    """CANoe 是否已在运行（只探测，绝不启动新实例）。
+
+    py_canoe 的 ``attach_to_active_application()`` 底层是 COM 激活，
+    没有 CANoe 时会**直接拉起一个**（还会自动恢复上次的工程），不能拿它
+    当“是否在运行”的判据。这里先查运行对象表（GetActiveObject，未运行
+    时干净地报错、不启动任何东西），再兜底扫描进程名；任一为真即视为
+    用户已开着 CANoe。
+    """
+    try:
+        import win32com.client
+
+        win32com.client.GetActiveObject("CANoe.Application")
         return True
-    logger.info("已附着到 CANoe，但目标工程未加载，改为打开工程")
+    except Exception:
+        pass
+    return _canoe_process_running()
+
+
+def _canoe_process_running() -> bool:
+    """按进程名兜底探测 CANoe（canoe*），探测失败按未运行处理。"""
+    try:
+        import win32api
+        import win32process
+
+        for pid in win32process.EnumProcesses():
+            try:
+                handle = win32api.OpenProcess(0x0410, False, pid)  # QUERY_INFORMATION | VM_READ
+                try:
+                    name = win32process.GetModuleBaseName(handle, 0).lower()
+                finally:
+                    win32api.CloseHandle(handle)
+            except Exception:
+                continue  # 无权限/已退出的进程
+            if name.startswith("canoe"):
+                return True
+    except Exception:
+        logger.exception("检测 CANoe 进程失败，按未运行处理")
     return False
 
 
 def parse_canoe_cfg(cfg_path: Path | str) -> Script:
     """打开 CANoe 工程解析测试模块与用例，返回 Script 实体。
 
-    优先附着到已加载目标工程；否则以正常 GUI 模式（``visible=True``）
-    打开工程并启用 COM 事件等待 Open 完成；只读取测试配置树中的静态数据，
-    不启动 measurement、不执行测试。
+    CANoe 已在运行（按 :func:`_canoe_running` 探测，绝不因探测启动
+    CANoe）且已加载目标工程时，附着做**只读**读取；CANoe 未运行时
+    以正常 GUI 模式（``visible=True``）自行打开工程并启用 COM 事件
+    等待 Open 完成。只读取测试配置树中的静态数据，不启动 measurement、
+    不执行测试。
 
-    解析完成后（无论成功失败）退出 CANoe 并释放 COM 口，不论 CANoe 是本程序打开的
-    还是附着到用户已运行的实例：只断开 COM 会话时 CANoe 仍占用 COM 口，后续任务无法获取控制权。
+    **解析完成后（无论成败）关闭 CANoe**，附着到的实例也一并退出——
+    不残留被打开的工程。全程**不修改工程文件**：打开时
+    ``auto_save=False``，退出前清除修改标志但从不保存，.cfg 不会被写回。
+
+    唯一例外：正在运行的 CANoe 若未加载目标工程（用户正使用其它
+    工程），**不会**用 open() 抢占（那会替换掉用户打开的工程），
+    也不会关闭用户的会话，只断开 COM 并抛 :class:`RuntimeError`
+    提示用户先关闭 CANoe 或先在 CANoe 中打开目标工程。
 
     工程未加载完成时**不读取**测试树（半加载数据残缺且不可信）：``open()``
     超时后再等 :data:`OPEN_GRACE_S` 秒宽限确认就绪，仍未就绪则抛
@@ -226,17 +300,28 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
         raise ValueError(f"请选择 CANoe 工程的 .cfg 文件：{cfg_path}")
 
     logger.info("开始解析 CANoe 工程：%s", cfg_path)
+    running_before = _canoe_running()  # 创建 COM 会话前探测：绝不因探测而启动 CANoe
+    logger.info("CANoe 运行状态：%s", "已在运行" if running_before else "未运行")
     try:
         canoe = create_canoe_session()
     except ImportError as ex:
         logger.error("加载 py_canoe 失败：%s", ex)
         raise RuntimeError("加载 py_canoe 失败（依赖 pywin32），请在本机执行 uv sync --locked 或 pip install pywin32") from ex
 
+    busy = False  # 用户正使用其它工程：中止且绝不关闭其会话
     try:
-        if _attach_loaded_configuration(canoe, cfg_path):
-            logger.info("已附着到已加载的目标工程，直接读取测试树")
-            return _build_script(cfg_path, canoe.application)
+        if running_before:
+            state = _attach_loaded_configuration(canoe, cfg_path)
+            if state == ATTACH_LOADED:
+                logger.info("已附着到已加载的目标工程，直接读取测试树")
+                return _build_script(cfg_path, canoe.application)
+            busy = True
+            raise RuntimeError(
+                "检测到 CANoe 正在运行且未加载目标工程。为避免替换用户打开的工程，"
+                "已中止解析。请先关闭 CANoe，或在 CANoe 中打开该工程后重试。"
+            )
 
+        # 没有 CANoe 在运行：本程序自行打开工程（读取完成后退出，不写回工程文件）
         try:
             opened = canoe.open(
                 str(cfg_path),
@@ -262,4 +347,11 @@ def parse_canoe_cfg(cfg_path: Path | str) -> Script:
             )
         return _build_script(cfg_path, canoe.application)
     finally:
-        _quit_canoe(canoe)
+        if busy:
+            logger.info("用户正使用其它工程：保持 CANoe 运行，仅断开 COM 会话")
+            detach_canoe(canoe)
+        else:
+            # 解析结束关闭 CANoe（附着的实例也退出）：不残留被打开的工程；
+            # 全程不写回 .cfg（open 用 auto_save=False，quit 清修改标志但从不保存）
+            logger.info("解析收尾：关闭 CANoe（不写回工程文件）")
+            quit_canoe(canoe)

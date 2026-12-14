@@ -134,3 +134,34 @@ def test_delete_script_cascades_tasks_and_plans(tmp_path, monkeypatch):
     assert script_store.get_scripts() == []
     assert [t.name for t in task_store.get_tasks()] == ["T-other"]
     assert [p.name for p in plan_store.get_plans()] == ["P-free"]
+
+
+def test_rename_script_updates_task_references(tmp_path, monkeypatch):
+    """脚本改名/改路径时同步更新引用它的任务（script_name/script_path）。"""
+    from dataclasses import replace
+
+    from models import Task, TestPlan
+    from services import plan_store, task_store
+
+    monkeypatch.setattr(
+        script_store, "_store", JsonListStore(tmp_path / "scripts.json", Script.from_dict)
+    )
+    monkeypatch.setattr(
+        task_store, "_store", JsonListStore(tmp_path / "tasks.json", Task.from_dict)
+    )
+    monkeypatch.setattr(
+        plan_store, "_store", JsonListStore(tmp_path / "plans.json", TestPlan.from_dict)
+    )
+
+    script = _sample_script()  # name="smoke", path=tests/smoke
+    script_store.add_script(script)
+    task_store.add_task(
+        Task(name="T-ref", script_name="smoke", script_path=str(script.path))
+    )
+    task_store.add_task(Task(name="T-other", script_name="other", script_path="x"))
+
+    script_store.update_script(0, replace(script, name="smoke-v2"))
+
+    t_ref, t_other = task_store.get_tasks()
+    assert (t_ref.script_name, t_ref.script_path) == ("smoke-v2", str(script.path))
+    assert (t_other.script_name, t_other.script_path) == ("other", "x")  # 无关任务不受影响
