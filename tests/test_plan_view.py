@@ -1,6 +1,7 @@
 """计划编辑表单的参数区测试：批量值成员可增删，非批量值参数默认填入默认值。"""
 
 from collections import defaultdict
+from types import SimpleNamespace
 
 from models import (
     CaseGate,
@@ -164,6 +165,90 @@ def test_task_selection_case_gate_disabled_for_task_without_cases():
     )
     assert config_button.disabled is True
     assert opened == []
+
+
+class _FakePage:
+    def __init__(self, width=1280, height=900):
+        self.width = width
+        self.height = height
+        self.on_resize = None
+        self.dialog = None
+        self.popped = False
+        self.updates = 0
+
+    def show_dialog(self, dialog):
+        self.dialog = dialog
+
+    def pop_dialog(self):
+        self.popped = True
+
+    def update(self):
+        self.updates += 1
+
+
+def test_case_gate_dialog_sizes_to_content_and_tracks_window_resize():
+    """对话框按内容及窗口上限决定尺寸，窗口缩放时动态更新并释放监听。"""
+    page = _FakePage()
+    task = Task(name="A", case_keys=["test_a.py/test_one", "test_a.py/test_two"])
+    saved = []
+
+    plan_view._open_case_gate_dialog(page, task, task.id, CaseGate(), saved.append)
+
+    dialog = page.dialog
+    assert dialog is not None and dialog.modal is True
+    body = dialog.content
+    initial_size = (body.width, body.height)
+    assert initial_size[0] >= 400
+    assert initial_size[1] > 0
+
+    page.on_resize(SimpleNamespace(width=420, height=360))
+    assert (body.width, body.height) == (420 - 96, 360 - 48 - 170)
+    assert page.updates == 1
+
+    page.on_resize(SimpleNamespace(width=1280, height=900))
+    assert (body.width, body.height) == initial_size
+
+    dialog.actions[1].on_click(None)  # 取消
+    assert page.popped is True
+    assert page.on_resize is None
+
+
+def test_case_gate_dialog_returns_selected_cases_and_rule():
+    """对话框保存返回勾选的判定用例与判定方式。"""
+    page = _FakePage()
+    task = Task(name="A", case_keys=["test_a.py/test_one", "test_a.py/test_two"])
+    saved = []
+    gate = CaseGate(case_keys=["test_a.py/test_one"], rule=CasePassRule.ALL)
+
+    plan_view._open_case_gate_dialog(page, task, task.id, gate, saved.append)
+    dialog = page.dialog
+    controls = list(_walk(dialog.content))
+
+    dropdown = next(
+        c
+        for c in controls
+        if type(c).__name__ == "Dropdown" and getattr(c, "label", "") == "判定方式"
+    )
+    dropdown.value = CasePassRule.ANY.value
+    dropdown.on_select(SimpleNamespace(control=dropdown))
+
+    second = next(
+        c
+        for c in controls
+        if type(c).__name__ == "Checkbox"
+        and getattr(c, "label", "") == "test_a.py/test_two"
+    )
+    second.value = True
+    second.on_change(SimpleNamespace(control=second))
+
+    dialog.actions[0].on_click(None)  # 保存
+    assert saved == [
+        CaseGate(
+            case_keys=["test_a.py/test_one", "test_a.py/test_two"],
+            rule=CasePassRule.ANY,
+        )
+    ]
+    assert page.popped is True
 
 
 def test_non_batch_param_prefilled_with_task_default():

@@ -34,9 +34,12 @@ from services.notify_help import NOTIFY_TEMPLATE_HELP
 from services.template_engine import TemplateError
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
+    bind_page_resize,
     btn,
     confirm_dialog,
     empty_hint,
+    estimate_dialog_width,
+    fit_dialog_size,
     page_title,
     required_error,
     section_title,
@@ -884,6 +887,214 @@ def _plan_form(title, draft, tasks, channels, show_errors, cb):
     )
 
 
+def _open_case_gate_dialog(page, task, task_id, gate, on_save):
+    """打开指定用例判定配置对话框。
+
+    对话框内容区按内容（判定用例条数与最长用例名）计算期望尺寸，
+    并限制在当前窗口可用范围内；窗口缩放时实时更新尺寸。
+    """
+    available_keys = list(task.case_keys) if task is not None else []
+    available_set = set(available_keys)
+    dialog_rule = gate.rule
+    dialog_keys = {k for k in gate.case_keys if k in available_set}
+
+    header_text = (
+        f"任务「{task.name if task is not None else task_id}」结束后，"
+        "满足以下条件才继续执行后续任务。"
+    )
+    hint_text = "判定用例（仅可选该任务已勾选的用例）"
+    desired_width = estimate_dialog_width(
+        [hint_text, *available_keys],
+        min_width=400,
+        max_width=720,
+    )
+    case_row_height = 48
+    fixed_content_height = 220 if available_keys else 180
+    case_list_height = (
+        case_row_height * len(available_keys) + 12 if available_keys else 0
+    )
+    error_active = False
+
+    error_text = ft.Text("", size=12, color=ft.Colors.RED, visible=False)
+    count_text = ft.Text(
+        f"已选 {len(dialog_keys)} / {len(available_keys)} 条",
+        size=12,
+        color=ft.Colors.GREY,
+    )
+    checks: list[ft.Checkbox] = []
+
+    def on_dialog_rule_change(event):
+        nonlocal dialog_rule
+        dialog_rule = CasePassRule(event.control.value)
+
+    def refresh_feedback(clear_error=True):
+        nonlocal error_active
+        count_text.value = f"已选 {len(dialog_keys)} / {len(available_keys)} 条"
+        if clear_error and error_active:
+            error_active = False
+            error_text.visible = False
+            apply_size()
+
+    def on_dialog_case_toggle(event):
+        key = str(event.control.data)
+        if event.control.value:
+            dialog_keys.add(key)
+        else:
+            dialog_keys.discard(key)
+        refresh_feedback()
+        page.update()
+
+    def select_all(_=None):
+        dialog_keys.update(available_keys)
+        for check in checks:
+            check.value = True
+        refresh_feedback()
+        page.update()
+
+    def clear_all(_=None):
+        dialog_keys.clear()
+        for check in checks:
+            check.value = False
+        refresh_feedback()
+        page.update()
+
+    controls: list[ft.Control] = [
+        ft.Text(header_text, size=12, color=ft.Colors.GREY),
+        ft.Dropdown(
+            label="判定方式",
+            value=dialog_rule.value,
+            options=CASE_RULE_OPTIONS,
+            width=320,
+            on_select=on_dialog_rule_change,
+        ),
+        ft.Text(hint_text, size=12, color=ft.Colors.GREY),
+    ]
+    if available_keys:
+        checks = [
+            ft.Checkbox(
+                label=key,
+                value=key in dialog_keys,
+                data=key,
+                tooltip=key,
+                on_change=on_dialog_case_toggle,
+            )
+            for key in available_keys
+        ]
+        controls.append(
+            ft.Row(
+                [
+                    btn("全选", select_all),
+                    btn("清空", clear_all),
+                    count_text,
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        )
+        controls.append(
+            ft.Container(
+                content=ft.Column(checks, spacing=0),
+                border=ft.Border.all(1, ft.Colors.GREY_300),
+                border_radius=6,
+                padding=6,
+            )
+        )
+    else:
+        controls.append(
+            ft.Text(
+                "该任务未筛选用例，无法指定判定用例（请先在任务页勾选用例）",
+                size=12,
+                color=ft.Colors.RED,
+            )
+        )
+    controls.append(error_text)
+
+    body = ft.Column(
+        controls,
+        scroll=ft.ScrollMode.AUTO,
+        spacing=10,
+        tight=True,
+    )
+
+    def apply_size(event=None):
+        desired_height = (
+            fixed_content_height
+            + case_list_height
+            + (28 if error_active else 0)
+        )
+        window_width = getattr(event, "width", None) or getattr(
+            page, "width", None
+        )
+        window_height = getattr(event, "height", None) or getattr(
+            page, "height", None
+        )
+        width, height = fit_dialog_size(
+            desired_width=desired_width,
+            desired_height=desired_height,
+            window_width=window_width,
+            window_height=window_height,
+        )
+        body.width = width
+        body.height = height
+
+    unbind_resize = None
+
+    def close(_=None):
+        if unbind_resize is not None:
+            unbind_resize()
+        page.pop_dialog()
+
+    def on_page_resize(event=None):
+        apply_size(event)
+        page.update()
+
+    unbind_resize = bind_page_resize(page, on_page_resize)
+
+    def dismiss(_=None):
+        if unbind_resize is not None:
+            unbind_resize()
+
+    def save_dialog(_=None):
+        nonlocal error_active
+        if available_keys and not dialog_keys:
+            error_active = True
+            error_text.value = "请至少选择一条判定用例。"
+            error_text.visible = True
+            apply_size()
+            page.update()
+            return
+        keys = [k for k in available_keys if k in dialog_keys]
+        on_save(CaseGate(case_keys=keys, rule=dialog_rule))
+        close()
+
+    apply_size()
+    page.show_dialog(
+        ft.AlertDialog(
+            modal=True,
+            title=ft.Text(
+                "指定用例判定配置",
+                size=18,
+                weight=ft.FontWeight.BOLD,
+            ),
+            content=body,
+            inset_padding=16,
+            content_padding=20,
+            title_padding=20,
+            actions_padding=16,
+            actions=[
+                btn(
+                    "保存",
+                    save_dialog,
+                    primary=True,
+                    disabled=not available_keys,
+                ),
+                btn("取消", close),
+            ],
+            on_dismiss=dismiss,
+        )
+    )
+
+
 @ft.component
 def PlanView():
     plans, set_plans = ft.use_state(plan_store.get_plans())
@@ -1173,153 +1384,20 @@ def PlanView():
         set_draft(new_draft)
 
     def open_case_gate(task_id):
-        task = tasks_by_id.get(task_id)
-        current = draft.task_case_gate.get(task_id) or CaseGate()
-        available_keys = list(task.case_keys) if task is not None else []
-        available_set = set(available_keys)
-        dialog_rule = current.rule
-        dialog_keys = {k for k in current.case_keys if k in available_set}
-        dialog_error = ""
-
-        def close(_=None):
-            ft.context.page.pop_dialog()
-
-        def on_dialog_rule_change(event):
-            nonlocal dialog_rule
-            dialog_rule = CasePassRule(event.control.value)
-
-        def on_dialog_case_toggle(event):
-            nonlocal dialog_error
-            dialog_error = ""
-            key = str(event.control.data)
-            if event.control.value:
-                dialog_keys.add(key)
-            else:
-                dialog_keys.discard(key)
-
-        def select_all(_=None):
-            nonlocal dialog_error
-            dialog_error = ""
-            dialog_keys.update(available_keys)
-            ft.context.page.pop_dialog()
-            show_dialog()
-
-        def clear_all(_=None):
-            nonlocal dialog_error
-            dialog_error = ""
-            dialog_keys.clear()
-            ft.context.page.pop_dialog()
-            show_dialog()
-
-        def save_dialog(_=None):
-            nonlocal dialog_error
-            if available_keys and not dialog_keys:
-                dialog_error = "请至少选择一条判定用例。"
-                ft.context.page.pop_dialog()
-                show_dialog()
-                return
-            keys = [k for k in available_keys if k in dialog_keys]
+        def on_save(gate: CaseGate):
             gates = dict(draft.task_case_gate)
-            gates[task_id] = CaseGate(case_keys=keys, rule=dialog_rule)
+            gates[task_id] = gate
             new_draft = replace(draft, task_case_gate=gates)
             new_draft.task_case_gate = new_draft.normalized_task_case_gate()
             set_draft(new_draft)
-            close()
 
-        def show_dialog():
-            controls: list[ft.Control] = [
-                ft.Text(
-                    f"任务「{task.name if task is not None else task_id}」结束后，"
-                    "满足以下条件才继续执行后续任务。",
-                    size=12,
-                    color=ft.Colors.GREY,
-                ),
-                ft.Dropdown(
-                    label="判定方式",
-                    value=dialog_rule.value,
-                    options=CASE_RULE_OPTIONS,
-                    width=320,
-                    on_select=on_dialog_rule_change,
-                ),
-                ft.Text(
-                    "判定用例（仅可选该任务已勾选的用例）",
-                    size=12,
-                    color=ft.Colors.GREY,
-                ),
-            ]
-            if available_keys:
-                controls.append(
-                    ft.Row(
-                        [
-                            btn("全选", select_all),
-                            btn("清空", clear_all),
-                        ],
-                        spacing=8,
-                    )
-                )
-                checks = [
-                    ft.Checkbox(
-                        label=key,
-                        value=key in dialog_keys,
-                        data=key,
-                        tooltip=key,
-                        on_change=on_dialog_case_toggle,
-                    )
-                    for key in available_keys
-                ]
-                controls.append(
-                    ft.Container(
-                        content=ft.Column(
-                            checks,
-                            spacing=0,
-                            scroll=ft.ScrollMode.AUTO,
-                        ),
-                        height=min(320, 36 * len(checks) + 8),
-                        border=ft.Border.all(1, ft.Colors.GREY_300),
-                        border_radius=6,
-                        padding=6,
-                    )
-                )
-            else:
-                controls.append(
-                    ft.Text(
-                        "该任务未筛选用例，无法指定判定用例（请先在任务页勾选用例）",
-                        size=12,
-                        color=ft.Colors.RED,
-                    )
-                )
-            if dialog_error:
-                controls.append(
-                    ft.Text(dialog_error, size=12, color=ft.Colors.RED)
-                )
-            ft.context.page.show_dialog(
-                ft.AlertDialog(
-                    modal=True,
-                    title=ft.Text(
-                        "指定用例判定配置",
-                        size=18,
-                        weight=ft.FontWeight.BOLD,
-                    ),
-                    content=ft.Column(
-                        controls,
-                        width=560,
-                        scroll=ft.ScrollMode.AUTO,
-                        spacing=10,
-                        tight=True,
-                    ),
-                    actions=[
-                        btn(
-                            "保存",
-                            save_dialog,
-                            primary=True,
-                            disabled=not available_keys,
-                        ),
-                        btn("取消", close),
-                    ],
-                )
-            )
-
-        show_dialog()
+        _open_case_gate_dialog(
+            ft.context.page,
+            tasks_by_id.get(task_id),
+            task_id,
+            draft.task_case_gate.get(task_id) or CaseGate(),
+            on_save,
+        )
 
     def on_notify_toggle(e):
         ids = set(draft.notify_channel_ids)

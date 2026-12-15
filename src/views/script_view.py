@@ -29,6 +29,7 @@ _MENU_ICONS: dict = {}
 # 窗口窄于各列最小宽之和时表格自动横向滚动
 _COL_TREE_WIDTH = 320
 _COL_TAG_WIDTH = 180
+_CASE_RENDER_BATCH_SIZE = 200  # 用例表分批渲染第一批行数（点击加载更多继续追加）
 
 
 def _case_rows(cases: list[Case], prefix: str = "") -> list[TableRow]:
@@ -65,7 +66,12 @@ def _case_rows(cases: list[Case], prefix: str = "") -> list[TableRow]:
 
 
 def _cases_table(
-    script: Script, open_groups: list[str], on_expand_change, group_prefix: str = ""
+    script: Script,
+    open_groups: list[str],
+    on_expand_change,
+    group_prefix: str = "",
+    *,
+    render_batch_size: int | None = _CASE_RENDER_BATCH_SIZE,
 ) -> DataTable:
     """用例表格（手风琴树形分组，支持嵌套分组；点击分组行/箭头展开收起）。"""
     return DataTable(
@@ -77,12 +83,29 @@ def _cases_table(
         rows=_case_rows(script.cases, prefix=group_prefix),
         expanded_keys=open_groups,
         on_expand_change=on_expand_change,
+        render_batch_size=render_batch_size,
     )
 
 
 def _script_item(
-    index: int, script: Script, on_edit, open_groups, on_expand_change, on_delete
+    index: int,
+    script: Script,
+    on_edit,
+    open_groups,
+    on_expand_change,
+    on_delete,
+    *,
+    expanded: bool = True,
 ) -> shad.AccordionItem:
+    title = f"{script.name or '未命名脚本'}（{_count_cases(script.cases)} 条用例）"
+    if not expanded:
+        # 折叠状态的脚本不构建内部编辑区与用例表，展开时再按需构建
+        return shad.AccordionItem(
+            value=f"script-{index}",
+            title=title,
+            content=ft.Container(),
+        )
+
     def commit(e):
         on_edit(index, e.control.data, e.control.value or "")
 
@@ -105,7 +128,7 @@ def _script_item(
 
     return shad.AccordionItem(
         value=f"script-{index}",
-        title=f"{script.name or '未命名脚本'}（{_count_cases(script.cases)} 条用例）",
+        title=title,
         content=ft.Column(
             [
                 ft.Row(
@@ -159,17 +182,26 @@ def ScriptView():
     busy_msg, set_busy_msg = ft.use_state("")
     scripts, set_scripts = ft.use_state(script_store.get_scripts())
     expanded, set_expanded = ft.use_state([])
-    open_groups, set_open_groups = ft.use_state(
-        [
-            key
-            for i, script in enumerate(scripts)
-            for key in _group_keys(script.cases, f"{i}/")
-        ]
-    )
+    open_groups, set_open_groups = ft.use_state([])
     picker_ref = ft.use_ref(None)
 
     def on_expand_change(new_keys):
         set_open_groups(sorted(new_keys))
+
+    def on_script_expand_change(e):
+        new_expanded = list(e.control.value or [])
+        previously_expanded = set(expanded)
+        newly_expanded = {
+            value for value in new_expanded if value not in previously_expanded
+        }
+        if newly_expanded:
+            # 首次展开脚本时再计算并展开其分组，避免页面挂载时遍历全部用例
+            groups = set(open_groups)
+            for i, script in enumerate(scripts):
+                if f"script-{i}" in newly_expanded:
+                    groups.update(_group_keys(script.cases, f"{i}/"))
+            set_open_groups(sorted(groups))
+        set_expanded(new_expanded)
 
     def edit_script(index, field, value):
         script_store.update_script(
@@ -266,14 +298,21 @@ def ScriptView():
             empty_hint("点击右下角 + 号，导入测试用例")
         )
     else:
+        expanded_set = set(expanded)
         content.append(
             shad.Accordion(
                 multiple=True,
                 value=expanded,
-                on_change=lambda e: set_expanded(list(e.control.value or [])),
+                on_change=on_script_expand_change,
                 items=[
                     _script_item(
-                        i, script, edit_script, open_groups, on_expand_change, delete_script
+                        i,
+                        script,
+                        edit_script,
+                        open_groups,
+                        on_expand_change,
+                        delete_script,
+                        expanded=f"script-{i}" in expanded_set,
                     )
                     for i, script in enumerate(scripts)
                 ],

@@ -3,7 +3,10 @@
 - **自适应列宽**：列定义 ``width`` 为最小宽；``fill=True`` 的弹性列均分剩余宽度、
   无上限；表格自动撑满可用宽度
 - **溢出滚动**：窗口窄于各列最小宽之和时表格自动横向滚动（出现滚动条）；
-  给定 ``height`` 后表体纵向滚动、表头固定
+  给定 ``height`` 后表体纵向滚动、表头固定，并通过 Flet ``ListView`` 的
+  ``build_controls_on_demand`` 按需构建可见行
+- **分批渲染**：未指定固定高度的大表可传 ``render_batch_size``，只先构建前 N 行，
+  底部提供“点击加载更多”逐批追加，避免一次性创建大量行控件
 - **手风琴分组**：任意行通过 ``children`` 挂子行即成分组行，支持任意层级嵌套；
   点击分组行（或行首箭头）展开/收起；``accordion=True`` 时同级只展开一个
 - **排序**：点击列头在 升序 → 降序 → 取消 之间循环（树形数据按层内排序）
@@ -32,6 +35,7 @@ __all__ = [
     "collect_keys",
     "flatten_rows",
     "group_keys",
+    "paginate_rows",
     "sort_rows",
     "toggle_expand",
 ]
@@ -150,6 +154,32 @@ def flatten_rows(
 
     walk(rows, 0)
     return out
+
+
+def paginate_rows(
+    rows: Iterable[FlatRow], limit: int | None
+) -> tuple[list[FlatRow], int]:
+    """按渲染上限切片可见行，返回（本次渲染行, 剩余未渲染行数）。"""
+    items = list(rows)
+    if limit is None:
+        return items, 0
+    shown = items[: max(0, limit)]
+    return shown, len(items) - len(shown)
+
+
+def _body_control(
+    body_rows: list[ft.Control], height: float | None, row_height: float
+) -> ft.Control:
+    """表体容器：固定高度用 ListView 懒构建可见行，否则用 Column 跟随页面滚动。"""
+    if height:
+        return ft.ListView(
+            controls=body_rows,
+            spacing=0,
+            item_extent=row_height,
+            build_controls_on_demand=True,
+            expand=True,
+        )
+    return ft.Column(body_rows, spacing=0)
 
 
 def _sibling_keys(rows: list[TableRow], key: str) -> list[str]:
@@ -297,6 +327,7 @@ def DataTable(
     footer: list[str | ft.Control] | None = None,  # 汇总行（每列一项）
     on_row_click: Callable[[TableRow], None] | None = None,
     row_height: float = 42,
+    render_batch_size: int | None = None,  # 分批渲染每批行数；None=不限制
     expand: bool = True,
 ) -> ft.Control:
     """通用表格。``columns`` 列定义 + ``rows`` 行数据（``children`` 即分组，可嵌套）。"""
@@ -306,6 +337,10 @@ def DataTable(
     _selected, _set_selected = ft.use_state(None)  # set[str] | None
     _sort, _set_sort = ft.use_state(None)  # (prop, order) | None
     _avail, _set_avail = ft.use_state(0.0)  # 可用宽度（自适应列宽用）
+    batch_size = (
+        render_batch_size if render_batch_size and render_batch_size > 0 else None
+    )
+    _limit, _set_limit = ft.use_state(batch_size)  # 分批渲染当前已加载行数
 
     def _cur_expanded() -> set[str]:
         if expanded_keys is not None:
@@ -391,6 +426,12 @@ def DataTable(
         ordered = sort_rows(rows, current_sort[0], current_sort[1])
     expanded = _cur_expanded()
     flat = flatten_rows(ordered, expanded)
+    render_limit = (
+        (_limit if _limit is not None else batch_size)
+        if batch_size is not None
+        else None
+    )
+    shown_flat, remaining = paginate_rows(flat, render_limit)
 
     # ---- 表头 ----
     header_cells: list[ft.Control] = []
@@ -458,7 +499,7 @@ def DataTable(
     # ---- 表体 ----
     selected = _cur_selected()
     body_rows: list[ft.Control] = []
-    for i, fr in enumerate(flat):
+    for i, fr in enumerate(shown_flat):
         cells = _row_cells(fr, columns, widths, on_toggle)
         if selectable:
             key = fr.row.key
@@ -506,13 +547,33 @@ def DataTable(
                 height=row_height,
             )
         )
+    if remaining > 0 and batch_size is not None:
+        def on_load_more(_=None) -> None:
+            current = _limit if _limit is not None else batch_size
+            _set_limit(current + batch_size)
 
-    body = ft.Column(
-        body_rows,
-        spacing=0,
-        scroll=ft.ScrollMode.AUTO if height else None,
-        expand=True if height else None,
-    )
+        body_rows.append(
+            ft.Container(
+                content=ft.Row(
+                    [
+                        ft.Text(
+                            f"已显示 {len(shown_flat)} / {len(flat)} 条，点击加载更多",
+                            size=12,
+                            color=ft.Colors.BLUE,
+                        )
+                    ],
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                height=row_height,
+                width=table_width,
+                ink=True,
+                on_click=on_load_more,
+                bgcolor=ft.Colors.with_opacity(0.03, ft.Colors.GREY),
+            )
+        )
+
+    body = _body_control(body_rows, height, row_height)
 
     # 汇总行
     footer_row = None

@@ -1,10 +1,14 @@
-"""DataTable 组件纯逻辑测试：树形摊平、手风琴展开、排序、选中收集。"""
+"""DataTable 组件纯逻辑测试：树形摊平、手风琴展开、排序、选中收集、懒加载。"""
+
+import flet as ft
 
 from views.data_table import (
     TableRow,
+    _body_control,
     collect_keys,
     flatten_rows,
     group_keys,
+    paginate_rows,
     select_visible,
     sort_rows,
     toggle_expand,
@@ -100,6 +104,33 @@ def test_sort_rows_by_value_and_per_level():
     assert [r.key for r in asc[1].children] == ["x1", "x2"]  # 逐层排序
     desc = sort_rows(rows, "n", "desc")
     assert [r.key for r in desc] == ["x", "y"]
+
+
+def test_paginate_rows_limits_rendered_rows_and_reports_remaining():
+    """分批渲染：按上限切片并返回剩余条数；limit=None 时返回全部。"""
+    flat = flatten_rows(_tree(), set())
+    shown, remaining = paginate_rows(flat, 1)
+    assert [fr.row.key for fr in shown] == ["A"]
+    assert remaining == 1
+
+    all_rows, remaining = paginate_rows(flat, None)
+    assert [fr.row.key for fr in all_rows] == ["A", "B"]
+    assert remaining == 0
+
+
+def test_body_control_uses_lazy_listview_when_height_fixed():
+    """固定高度表体使用 ListView 按需构建可见行；无高度时仍用 Column 随页面滚动。"""
+    rows = [ft.Text("a"), ft.Text("b")]
+
+    body = _body_control(rows, 320, 42)
+    assert isinstance(body, ft.ListView)
+    assert body.build_controls_on_demand is True
+    assert body.item_extent == 42
+    assert body.expand is True
+    assert body.controls == rows
+
+    column = _body_control(rows, None, 42)
+    assert isinstance(column, ft.Column)
 
 
 def test_sort_rows_handles_strings_and_none():
