@@ -53,3 +53,20 @@ def test_option_add_row_disables_custom_dropdown_without_options():
 
     custom_dd, _ = _row(draft, [PytestOption(name="--x")]).controls
     assert custom_dd.disabled is False
+
+
+def test_option_add_row_shows_discover_error():
+    """解析失败时不静默置灰：展示失败原因，内置选项栏不受影响。"""
+    draft = Task(name="t", params=[])
+    col = _option_add_row(
+        draft,
+        [],
+        discovering=False,
+        cb={"option_add": lambda e: None},
+        error="脚本 conftest.py 加载失败：ModuleNotFoundError: No module named 'paramiko'",
+    )
+    assert type(col).__name__ == "Column"
+    row, hint = col.controls
+    assert "paramiko" in hint.value
+    assert row.controls[0].disabled is True  # 自定义栏禁用并附带原因
+    assert row.controls[1].disabled is not True  # 内置选项仍可选

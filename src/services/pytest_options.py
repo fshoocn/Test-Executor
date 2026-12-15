@@ -265,7 +265,9 @@ def _split_choices(metavar: str | None) -> list[str]:
 def discover(folder: Path | str, timeout: int = 120) -> list[PytestOption]:
     """在脚本文件夹中执行 ``pytest --help`` 并解析自定义选项。
 
-    加载失败（如 conftest 导入异常）时抛出 RuntimeError，携带输出末尾信息。
+    加载失败（如 conftest 导入异常）时抛出 RuntimeError，携带可操作的
+    失败原因。注意 pytest 9 对 conftest 加载失败只发告警且返回码仍为 0，
+    此时不得当作“无自定义选项”，必须显式报错。
     """
     python = python_runtime.pytest_python()
     env = python_runtime.subprocess_env(python)
@@ -290,8 +292,45 @@ def discover(folder: Path | str, timeout: int = 120) -> list[PytestOption]:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-5:]
         logger.error("pytest --help 返回码 %s：%s", proc.returncode, " | ".join(tail))
         raise RuntimeError("pytest --help 执行失败：" + " / ".join(tail))
+    if _CONFTEST_LOAD_FAILURE.search(proc.stdout or "") or _CONFTEST_LOAD_FAILURE.search(
+        proc.stderr or ""
+    ):
+        raise RuntimeError(_conftest_load_error(folder, python, env, timeout))
     options = parse_help(proc.stdout)
     logger.info("pytest --help 解析出 %d 个自定义选项：%s", len(options), [o.name for o in options])
     if not options:
         logger.info("未找到 Custom options 段（conftest.py 可能未声明 pytest_addoption）：%s", folder)
     return options
+
+
+_CONFTEST_LOAD_FAILURE = re.compile(r"could not load initial conftests", re.IGNORECASE)
+_ROOT_CAUSE_LINE = re.compile(r"^[\w.]*(?:Error|Exception): .*$", re.MULTILINE)
+
+
+def _conftest_load_error(folder: Path | str, python: str, env: dict, timeout: int) -> str:
+    """conftest 加载失败时生成可操作的错误信息（尽力提取底层原因）。"""
+    cause = ""
+    try:
+        proc = subprocess.run(
+            [python, "-m", "pytest", "-W", "error::pytest.PytestConfigWarning", "--help"],
+            cwd=str(folder),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        found = _ROOT_CAUSE_LINE.search(proc.stderr or "")
+        if found:
+            cause = found.group(0).strip()
+    except Exception:
+        logger.exception("提取 conftest 加载失败原因出错（%s）", folder)
+    message = (
+        "脚本 conftest.py 加载失败，无法解析 pytest 自定义选项"
+        + (f"：{cause}" if cause else "")
+        + "。请确认“Python 环境”所选解释器已安装脚本依赖，处理后重新解析"
+    )
+    logger.error("%s（%s，解释器 %s）", message, folder, python)
+    return message

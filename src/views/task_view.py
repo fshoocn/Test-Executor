@@ -143,8 +143,12 @@ def _param_row(i, p: TaskParam, cb):
 
 
 
-def _option_add_row(draft, discovered, discovering, cb):
-    """脚本自定义选项与 pytest 内置选项分开提供：选择后加入任务参数。"""
+def _option_add_row(draft, discovered, discovering, cb, error=""):
+    """脚本自定义选项与 pytest 内置选项分开提供：选择后加入任务参数。
+
+    ``error`` 为脚本自定义选项解析失败原因：展示提示并禁用该栏（不静默
+    显示为空选项），pytest 内置选项不受影响。
+    """
     added = {p.name for p in draft.params if p.source == ParamSource.OPTION}
     custom, builtin = pytest_options.grouped_options(discovered)
 
@@ -160,17 +164,19 @@ def _option_add_row(draft, discovered, discovering, cb):
 
     if discovering:
         custom_hint = "正在解析脚本自定义选项…"
+    elif error:
+        custom_hint = "自定义选项解析失败（原因见下方提示）"
     elif not custom:
-        custom_hint = "脚本暂无自定义选项（conftest 未声明 pytest_addoption）"
+        custom_hint = "脚本无自定义选项（conftest 未声明 pytest_addoption）"
     else:
         custom_hint = "来自脚本 conftest 的 pytest_addoption 声明"
-    return ft.Row(
+    row = ft.Row(
         [
             ft.Dropdown(
                 label="脚本自定义选项",
                 options=_items(custom),
                 hint_text=custom_hint,
-                disabled=discovering or not custom,
+                disabled=discovering or bool(error) or not custom,
                 expand=True,
                 on_select=cb["option_add"],
             ),
@@ -185,11 +191,25 @@ def _option_add_row(draft, discovered, discovering, cb):
         spacing=10,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
+    if not error:
+        return row
+    return ft.Column(
+        [
+            row,
+            ft.Text(
+                f"⚠ {error}",
+                size=12,
+                color=ft.Colors.RED,
+                selectable=True,
+            ),
+        ],
+        spacing=4,
+    )
 
 
 def _task_form(
     title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets,
-    discovered, discovering, timeout_text, show_errors, cb,
+    discovered, discovering, discover_error, timeout_text, show_errors, cb,
 ):
     """新增/编辑任务的表单。"""
     script_index = _find_script_index(scripts, draft)
@@ -331,7 +351,7 @@ def _task_form(
             ),
             case_box,
             section_title("执行参数（默认值；测试计划中可覆盖）"),
-            *([] if is_canoe_script(draft.script_path) else [_option_add_row(draft, discovered, discovering, cb)]),
+            *([] if is_canoe_script(draft.script_path) else [_option_add_row(draft, discovered, discovering, cb, discover_error)]),
             *param_rows,
             btn("添加环境变量", cb["param_add"]),
             ft.Row(
@@ -361,6 +381,7 @@ def TaskView():
     timeout_text, set_timeout_text = ft.use_state("")  # 执行超时输入（空=不限制）
     discovered, set_discovered = ft.use_state([])  # 旧存档脚本自动补解析出的 pytest 选项
     discovering, set_discovering = ft.use_state(False)  # 自动补解析进行中
+    discover_error, set_discover_error = ft.use_state("")  # 选项解析失败原因（展示给用户）
 
     scripts = script_store.get_scripts()
 
@@ -383,18 +404,24 @@ def TaskView():
         set_query(e.control.value or "")
 
     async def _auto_discover(index):
-        """旧存档脚本未解析过选项：自动补解析一次并存回脚本，无需手动发现。"""
+        """脚本未解析出选项（未解析或上次解析为空）：自动补解析并存回脚本。
+
+        解析失败（如 conftest 加载失败、依赖缺失）时把原因展示到界面上，
+        不再静默显示为空选项。
+        """
         s = scripts[index]
         folder = str(s.path) if s.path is not None else ""
-        if s.options is not None or not folder or not Path(folder).is_dir():
+        if s.options or not folder or not Path(folder).is_dir():
             return
         if is_canoe_script(folder):
             return
         set_discovering(True)
+        set_discover_error("")
         try:
             found = await asyncio.to_thread(pytest_options.discover, folder)
-        except Exception:
+        except Exception as ex:
             logger.exception("自动解析 pytest 选项失败：%s", folder)
+            set_discover_error(str(ex))
             return
         finally:
             set_discovering(False)
@@ -410,6 +437,7 @@ def TaskView():
         set_show_errors(False)
         set_timeout_text("")
         set_discovered([])
+        set_discover_error("")
         set_draft(Task())
 
     async def start_edit(index):
@@ -422,6 +450,7 @@ def TaskView():
         set_show_errors(False)
         set_timeout_text("" if task.timeout_s is None else str(task.timeout_s))
         set_discovered([])
+        set_discover_error("")
         set_draft(
             replace(
                 task,
@@ -509,6 +538,7 @@ def TaskView():
         set_desc_query("")
         set_tag_filter("")
         set_discovered([])
+        set_discover_error("")
         set_draft(
             replace(
                 draft,
@@ -659,6 +689,7 @@ def TaskView():
                 all_sets,
                 script_options,
                 discovering,
+                discover_error,
                 timeout_text,
                 show_errors,
                 cb,

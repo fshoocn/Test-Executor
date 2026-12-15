@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+import pytest
+
 from models import ParamKind
 from services.pytest_options import (
     available_options,
@@ -48,6 +50,43 @@ def test_parse_flags_values_and_choices():
 
 def test_no_custom_options_section_returns_empty():
     assert parse_help("usage: pytest\n\n[pytest] ini-options:\n  markers\n") == []
+
+
+def test_discover_raises_when_conftest_fails_to_load(monkeypatch):
+    """pytest 9 对 conftest 加载失败只发告警（返回码仍为 0）：不得当作
+    “无自定义选项”，必须报错并提取底层原因（如脚本依赖缺失）。"""
+    from services import pytest_options, python_runtime
+
+    monkeypatch.setattr(python_runtime, "pytest_python", lambda: "python")
+    calls = []
+
+    class Result:
+        def __init__(self, returncode, stdout, stderr):
+            self.returncode = returncode
+            self.stdout = stdout
+            self.stderr = stderr
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) > 1:  # 第二次运行仅用于提取底层原因
+            return Result(
+                1,
+                "",
+                "Traceback (most recent call last):\n  ...\n"
+                "ModuleNotFoundError: No module named 'paramiko'\n\n"
+                "The above exception was the direct cause of the following exception:\n",
+            )
+        return Result(
+            0,
+            "usage: pytest [options]\n"
+            "warning : PytestConfigWarning: could not load initial conftests: x/conftest.py\n",
+            "",
+        )
+
+    monkeypatch.setattr(pytest_options.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="paramiko"):
+        pytest_options.discover("somewhere")
+    assert len(calls) == 2
 
 
 def test_builtin_options_are_available_with_discovered_options():
