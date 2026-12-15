@@ -26,18 +26,29 @@ dev = [
     # pytest, pytest-asyncio and the screenshot-comparison dependencies.
     "flet[test]>=1.1.4",
     "pyinstaller>=6.22.3",
+    "ruff>=0.6",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["src"]
 
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["src/_vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]
+
 [tool.flet]
-org = "com.mycompany"
-product = "smoketest"
-company = "Flet"
-copyright = "Copyright (C) 2023-2026 by Flet"
+org = "com.fanshuhua"
+product = "test-executor"
+company = "fanshuhua"
+copyright = "Copyright (C) 2026 fanshuhua"
 
 # src/assets/icon.png is the icon for every platform. Keep it transparent and
 # filling the whole canvas: web, Windows and Linux show it as-is, and Flet
