@@ -98,7 +98,6 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task | None]) -> None:
 
 def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log) -> None:
     """顺序编排主体（由 :func:`_execute` 包裹异常与收尾）。"""
-    plan_task_list = [t for t in ordered if t is not None]
 
     log(f"开始执行计划「{plan.name}」，执行ID：{run.run_id}，共 {len(ordered)} 个任务")
     if plan.has_notify_mode(NotificationMode.PLAN_START):
@@ -148,7 +147,7 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
             f"（失败处理：{'停止后续测试' if action == FailureAction.STOP else '继续后续测试'}）"
         )
 
-        params = plan_service.task_run_params(plan, task, plan_task_list)
+        params = plan_service.task_run_params(plan, task)
         started = time.time()
         try:
             res = _execute_task(task, params, log)

@@ -1,12 +1,11 @@
 """测试计划业务逻辑：执行参数按来源+名字合并。
 
-同一计划中相同参数（同来源同名字）只保留一份，计划内所有任务共享，
-因此只需填写一次：
+批量值参数（``plan.params``）是用户选择的共享参数：同名只填一次，计划内
+所有任务共享该值；列表成员可增删——移出批量值的参数视为各任务已单独
+设置（单任务参数区默认填入各自默认值）。各任务默认值一致的参数默认加入
+批量值；默认值不一致的不自动加入，由各任务单独设置或使用默认值。
 
-- 各任务默认值一致时默认共享（批量值预填该默认值，改一处即全体生效）；
-- 某任务默认值与其它任务不同时，该任务沿用自身默认值（批量值不会直接
-  覆盖差异任务的参数），其默认值留空后才沿用批量值；单任务覆盖始终最高。
-
+取值优先级：单任务覆盖 > 计划批量值（留空沿用默认值） > 任务默认值。
 任务按稳定 id 引用，改名不影响计划。
 """
 
@@ -69,21 +68,9 @@ def default_value_groups(tasks: list[Task], key: tuple[str, str]) -> dict[str, l
     return groups
 
 
-def common_default(tasks: list[Task], key: tuple[str, str]) -> str | None:
-    """所有任务默认值一致时返回该值（默认共享），否则 None。"""
-    groups = default_value_groups(tasks, key)
-    return next(iter(groups)) if len(groups) == 1 else None
-
-
-def own_default_wins(tasks: list[Task], key: tuple[str, str], value: str) -> bool:
-    """默认值不一致时，计划内唯一的差异默认值优先于批量值（不被直接覆盖）。
-
-    任务默认值留空后不再优先：留空表示沿用批量值。
-    """
-    if not value:
-        return False
-    groups = default_value_groups(tasks, key)
-    return len(groups) > 1 and len(groups.get(value, [])) == 1
+def is_shared_default(tasks: list[Task], key: tuple[str, str]) -> bool:
+    """参数是否默认共享：各任务默认值一致（或均未设置）→ 默认加入批量值。"""
+    return len(default_value_groups(tasks, key)) <= 1
 
 
 def default_summary(tasks: list[Task], key: tuple[str, str]) -> str:
@@ -97,47 +84,83 @@ def default_summary(tasks: list[Task], key: tuple[str, str]) -> str:
     return "各任务默认值不一致：" + "、".join(parts)
 
 
-def plan_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
-    """合并出计划所需的参数列表（仅来自任务，不支持手工新增）。
+def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
+    """计划的批量值参数列表（用户选择的共享参数，含未填写值的行）。
 
-    - 各任务的参数作为默认值，按来源+名字去重（先出现者优先）；
-    - 各任务默认值一致时默认共享：批量值预填该默认值；
-    - 默认值不一致时批量值留空（差异任务沿用自身默认值，任务默认值留空
-      时才沿用批量值），避免批量值直接覆盖差异任务的参数；
-    - 计划内已填写的值作为批量值。
+    - 列表成员即“批量值参数”：同名只填一次，计划内共享；
+    - 清理孤儿行（参数已不在所选任务中）；
+    - 各任务默认值一致（或均未设置）的参数自动加入批量值（默认共享）；
+      默认值不一致的参数不自动加入，由各任务单独设置（单任务参数区默认
+      填入各自默认值）；
+    - 已移出批量值的参数以单任务覆盖记录（默认填入各任务默认值），
+      不会被自动重新加入。
     """
     defaults = task_defaults(tasks)
-    bindings = {p.key: p.value for p in plan.params if p.name and p.value != ""}
+    demoted = {pid for values in plan.overrides.values() for pid in values}
+    stored = {p.key: p.value for p in plan.params if p.name}
     rows = []
     for key, default in defaults.items():
-        value = bindings[key] if key in bindings else (common_default(tasks, key) or "")
-        rows.append(replace(default, value=value))
+        if key in stored:
+            rows.append(replace(default, value=stored[key]))  # 形式跟随任务，值来自计划
+        elif param_id(default) not in demoted and is_shared_default(tasks, key):
+            rows.append(replace(default, value=""))
     return rows
 
 
 def param_id(p: TaskParam) -> str:
-    """单任务覆盖使用的参数标识（"来源:名字"）。"""
+    """参数标识（"来源:名字"）：批量值成员判断与单任务覆盖共用。"""
     return f"{p.source.value}:{p.name}"
 
 
-def task_run_params(
-    plan: TestPlan, task: Task, plan_task_list: list[Task]
-) -> list[TaskParam]:
+def remove_batch_param(
+    params: list[TaskParam],
+    overrides: dict[str, dict[str, str]],
+    key: tuple[str, str],
+    tasks: list[Task],
+) -> tuple[list[TaskParam], dict[str, dict[str, str]]]:
+    """把参数移出批量值：视为各任务已单独设置，默认填入各自的默认值。"""
+    new_params = [p for p in params if p.key != key]
+    new_overrides = {tid: dict(vals) for tid, vals in overrides.items()}
+    for task in tasks:
+        for p in task.params:
+            if p.name and p.key == key:
+                new_overrides.setdefault(task.id, {})[param_id(p)] = p.value
+    return new_params, new_overrides
+
+
+def add_batch_param(
+    params: list[TaskParam],
+    overrides: dict[str, dict[str, str]],
+    key: tuple[str, str],
+    tasks: list[Task],
+) -> tuple[list[TaskParam], dict[str, dict[str, str]]]:
+    """把参数加入批量值：清除各任务的单独设置，统一沿用批量值。"""
+    template = task_defaults(tasks).get(key)
+    if template is None or any(p.key == key for p in params):
+        return params, overrides
+    new_overrides = {
+        tid: {pid: v for pid, v in vals.items() if pid != param_id(template)}
+        for tid, vals in overrides.items()
+    }
+    return [*params, replace(template, value="")], new_overrides
+
+
+def task_run_params(plan: TestPlan, task: Task) -> list[TaskParam]:
     """单个任务实际执行的参数，按优先级取值：
 
-    单任务覆盖 > 任务自身默认值（默认值不一致时的差异任务） > 计划批量值 > 任务默认值。
-    任务默认值留空时沿用批量值。
+    单任务覆盖 > 计划批量值（留空沿用默认值） > 任务默认值。
+    不在批量值中的参数由各任务单独设置（单任务参数区，默认即任务默认值）。
     """
-    shared = {p.key: p.value for p in plan.params if p.name and p.value != ""}
+    batch = {p.key: p.value for p in plan.params if p.name}
     overrides = plan.overrides.get(task.id, {})
     result = []
     for key, default in task_defaults([task]).items():
         override = overrides.get(param_id(default), "")
         if override != "":
             value = override
-        elif own_default_wins(plan_task_list, key, default.value):
-            value = default.value
+        elif key in batch:
+            value = batch[key] or default.value
         else:
-            value = shared.get(key, default.value)
+            value = default.value
         result.append(replace(default, value=value))
     return result
