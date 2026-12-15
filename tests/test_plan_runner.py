@@ -414,7 +414,7 @@ def test_unexpected_thread_error_marks_run_failed(tmp_path, monkeypatch):
     """执行线程意外异常：运行兜底标记失败并收尾（绝不卡在“执行中”）。"""
     _fresh_store(tmp_path, monkeypatch)
 
-    def boom(plan, task):
+    def boom(plan, task, plan_task_list):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(plan_runner.plan_service, "task_run_params", boom)

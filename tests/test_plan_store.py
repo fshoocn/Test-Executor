@@ -334,14 +334,76 @@ def test_task_run_params_precedence():
         params=[TaskParam(name="BASE_URL", value="http://batch")],
         overrides={a.id: {"env:BASE_URL": "http://a"}},
     )
-    run_a = {p.name: p.value for p in plan_service.task_run_params(plan, a)}
-    run_b = {p.name: p.value for p in plan_service.task_run_params(plan, b)}
+    run_a = {p.name: p.value for p in plan_service.task_run_params(plan, a, [a, b])}
+    run_b = {p.name: p.value for p in plan_service.task_run_params(plan, b, [a, b])}
     assert run_a == {"BASE_URL": "http://a", "--mode": "slow"}
     assert run_b == {"BASE_URL": "http://batch"}  # B 没有覆盖，沿用批量值
 
     plan.overrides = {a.id: {"env:BASE_URL": ""}}  # 留空 = 沿用批量值
-    assert plan_service.task_run_params(plan, a)[0].value == "http://batch"
+    assert plan_service.task_run_params(plan, a, [a, b])[0].value == "http://batch"
 
     # 覆盖随计划往返序列化保留
     plan.overrides = {a.id: {"env:BASE_URL": "http://a"}}
     assert TestPlan.from_dict(plan.to_dict()) == plan
+
+
+def test_equal_defaults_are_shared_by_default():
+    """所有任务默认值一致时默认共享：批量值预填该默认值，改一处全体生效。"""
+    a = Task(name="A", params=[TaskParam(name="BASE_URL", value="http://x")])
+    b = Task(name="B", params=[TaskParam(name="BASE_URL", value="http://x")])
+    plan = TestPlan(task_ids=[a.id, b.id])
+
+    rows = plan_service.plan_params(plan, [a, b])
+    assert rows[0].value == "http://x"  # 预填共享默认值
+
+    plan.params = [TaskParam(name="BASE_URL", value="http://batch")]
+    for t in (a, b):
+        values = {p.name: p.value for p in plan_service.task_run_params(plan, t, [a, b])}
+        assert values["BASE_URL"] == "http://batch"
+
+
+def test_differing_default_wins_over_batch_until_cleared():
+    """默认值与其它任务不同的任务沿用自身默认值，不被批量值直接覆盖；
+    其任务默认值留空后才沿用批量值。"""
+    a = Task(name="A", params=[TaskParam(name="BASE_URL", value="http://x")])
+    b = Task(name="B", params=[TaskParam(name="BASE_URL", value="http://x")])
+    c = Task(name="C", params=[TaskParam(name="BASE_URL", value="http://test")])
+    plan = TestPlan(
+        name="P",
+        task_ids=[a.id, b.id, c.id],
+        params=[TaskParam(name="BASE_URL", value="http://batch")],
+    )
+    assert (
+        plan_service.task_run_params(plan, a, [a, b, c])[0].value == "http://batch"
+    )  # 默认值一致的任务共享批量值
+    assert (
+        plan_service.task_run_params(plan, c, [a, b, c])[0].value == "http://test"
+    )  # 差异任务沿用自身默认值
+
+    # 手动把差异任务的默认值留空 → 沿用批量值
+    cleared = Task(name="C", params=[TaskParam(name="BASE_URL", value="")])
+    values = plan_service.task_run_params(plan, cleared, [a, b, cleared])
+    assert values[0].value == "http://batch"
+
+
+def test_differing_defaults_not_prefilled_and_override_wins():
+    """默认值不一致时批量值不预填（留空 = 各用默认值）；单任务覆盖仍最高。"""
+    a = Task(name="A", params=[TaskParam(name="BASE_URL", value="http://x")])
+    c = Task(name="C", params=[TaskParam(name="BASE_URL", value="http://test")])
+    plan = TestPlan(task_ids=[a.id, c.id])
+
+    rows = plan_service.plan_params(plan, [a, c])
+    assert rows[0].value == ""  # 不预填批量值
+
+    plan.overrides = {c.id: {"env:BASE_URL": "http://forced"}}
+    values = {p.name: p.value for p in plan_service.task_run_params(plan, c, [a, c])}
+    assert values["BASE_URL"] == "http://forced"
+
+    # 两任务默认值互不相同时都不被批量值覆盖
+    plan2 = TestPlan(
+        name="P2",
+        task_ids=[a.id, c.id],
+        params=[TaskParam(name="BASE_URL", value="http://batch")],
+    )
+    assert plan_service.task_run_params(plan2, a, [a, c])[0].value == "http://x"
+    assert plan_service.task_run_params(plan2, c, [a, c])[0].value == "http://test"

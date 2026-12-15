@@ -1,6 +1,7 @@
 """测试计划页面：新建/编辑/删除测试计划。一个计划包含多个测试任务；
-计划汇总所有任务的执行参数（环境变量与 pytest 选项），同名只填一次，
-计划中填写的值覆盖任务中的默认值。"""
+计划汇总所有任务的执行参数（环境变量与 pytest 选项），同名只填一次。
+各任务默认值一致时默认共享批量值；某任务默认值不同时沿用自身默认值
+（不被批量值直接覆盖），其默认值留空后才沿用批量值，单任务覆盖始终最高。"""
 
 from dataclasses import replace
 
@@ -68,19 +69,24 @@ _COL_PARAM_WIDTH = 160
 _COL_ACTION_WIDTH = 230
 
 
-def _plan_param_row(i, p: TaskParam, default: TaskParam | None, cb):
-    """计划内单个执行参数的填值行：名称与形式只读，值覆盖任务默认值。"""
-    summary = ft.Text(
+def _plan_param_row(i, p: TaskParam, summary: str, cb):
+    """计划内单个执行参数的填值行：名称与形式只读，值作为计划批量值。
+
+    ``summary`` 为任务默认值摘要（一致时共享预填；不一致时留空，差异任务
+    沿用自身默认值）。
+    """
+    label = ft.Text(
         f"{p.name}（{_SOURCE_LABELS[p.source]}）",
         width=260,
         overflow=ft.TextOverflow.ELLIPSIS,
         tooltip=p.name,
     )
-    default_text = default.value if default is not None else ""
     if p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG:
         value_control = ft.Checkbox(
-            label="勾选时传递该选项",
-            value=p.value.strip().lower() == "true",
+            label="批量值（三态：留空 = 沿用默认取值）",
+            tristate=True,
+            value=None if p.value == "" else p.value.strip().lower() == "true",
+            tooltip=summary,
             on_change=lambda e, i=i: cb["param_flag"](i, e),
         )
     elif p.choices:
@@ -88,7 +94,7 @@ def _plan_param_row(i, p: TaskParam, default: TaskParam | None, cb):
             label="值",
             value=p.value if p.value in p.choices else None,
             options=[ft.dropdown.Option(key=c, text=c) for c in p.choices],
-            hint_text=f"任务默认值：{default_text or '-'}",
+            hint_text=f"{summary}（留空沿用默认取值）",
             expand=True,
             on_select=lambda e, i=i: cb["param_change_dropdown"](i, e),
         )
@@ -98,20 +104,23 @@ def _plan_param_row(i, p: TaskParam, default: TaskParam | None, cb):
             value=p.value,
             expand=True,
             hint_text=(
-                f"任务默认值：{default_text or '-'}（留空则使用默认值；"
+                f"{summary}（留空沿用默认取值；"
                 "支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S）"
             ),
             on_change=lambda e, i=i: cb["param_change"](i, "value", e),
         )
     return ft.Row(
-        [summary, value_control],
+        [label, value_control],
         spacing=10,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
 
-def _override_row(task_name: str, p: TaskParam, inherited: str, current: str, cb):
-    """单任务覆盖的一行：留空/选择“沿用”则使用批量值（或任务默认值）。"""
+def _override_row(task_id: str, p: TaskParam, inherited: str, note: str, current: str, cb):
+    """单任务覆盖的一行：留空/选择“沿用”则使用默认取值（批量值或任务默认值）。
+
+    ``note`` 标注留空时的实际取值来源（批量值 / 任务默认值）。
+    """
     pid = plan_service.param_id(p)
     label = ft.Text(
         f"{p.name}（{_SOURCE_LABELS[p.source]}）",
@@ -120,7 +129,7 @@ def _override_row(task_name: str, p: TaskParam, inherited: str, current: str, cb
         tooltip=p.name,
     )
 
-    def on_change(e, t=task_name, pid=pid):
+    def on_change(e, t=task_id, pid=pid):
         cb["override"](t, pid, e.control.value or "")
 
     if p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG:
@@ -129,7 +138,7 @@ def _override_row(task_name: str, p: TaskParam, inherited: str, current: str, cb
             label="单任务覆盖",
             value=current,
             options=[
-                ft.dropdown.Option(key="", text=f"沿用批量值（{inherited_text}）"),
+                ft.dropdown.Option(key="", text=f"沿用{note}（{inherited_text}）"),
                 ft.dropdown.Option(key="true", text="勾选"),
                 ft.dropdown.Option(key="false", text="不勾选"),
             ],
@@ -141,7 +150,7 @@ def _override_row(task_name: str, p: TaskParam, inherited: str, current: str, cb
             label="单任务覆盖",
             value=current if current in p.choices else "",
             options=[
-                ft.dropdown.Option(key="", text=f"沿用批量值（{inherited or '-'}）"),
+                ft.dropdown.Option(key="", text=f"沿用{note}（{inherited or '-'}）"),
                 *[ft.dropdown.Option(key=c, text=c) for c in p.choices],
             ],
             expand=True,
@@ -153,7 +162,7 @@ def _override_row(task_name: str, p: TaskParam, inherited: str, current: str, cb
             value=current,
             expand=True,
             hint_text=(
-                f"留空沿用批量值：{inherited or '-'}；"
+                f"留空沿用{note}：{inherited or '-'}；"
                 "支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S"
             ),
             on_change=on_change,
@@ -167,24 +176,33 @@ def _override_row(task_name: str, p: TaskParam, inherited: str, current: str, cb
 
 def _override_sections(draft, tasks, cb):
     """按任务分组的单任务参数覆盖区域（仅列出计划内有参数的任务）。"""
-    batch = {p.key: p.value for p in draft.params if p.name}
+    plan_task_list = plan_service.plan_tasks(draft, tasks)
+    batch = {p.key: p.value for p in draft.params if p.name and p.value != ""}
     sections = []
-    for task in plan_service.plan_tasks(draft, tasks):
+    for task in plan_task_list:
         params = list(plan_service.task_defaults([task]).values())
         if not params:
             continue
         current = draft.overrides.get(task.id, {})
         overridden = sum(1 for p in params if current.get(plan_service.param_id(p), ""))
-        rows = [
-            _override_row(
-                task.id,
-                p,
-                batch.get(p.key, p.value),
-                current.get(plan_service.param_id(p), ""),
-                cb,
+        rows = []
+        for p in params:
+            if plan_service.own_default_wins(plan_task_list, p.key, p.value):
+                inherited, note = p.value, "任务默认值（优先于批量值）"
+            elif p.key in batch:
+                inherited, note = batch[p.key], "批量值"
+            else:
+                inherited, note = p.value, "任务默认值"
+            rows.append(
+                _override_row(
+                    task.id,
+                    p,
+                    inherited,
+                    note,
+                    current.get(plan_service.param_id(p), ""),
+                    cb,
+                )
             )
-            for p in params
-        ]
         sections.append(
             ft.ExpansionTile(
                 title=ft.Text(f"{task.name}（已覆盖 {overridden} / {len(params)} 项）"),
@@ -526,10 +544,17 @@ def notification_templates_visible(draft, channels) -> bool:
     return any(channel.id in selected for channel in channels)
 
 
-def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
+def _plan_form(title, draft, tasks, channels, show_errors, cb):
     """新建/编辑测试计划的表单。"""
+    plan_task_list = plan_service.plan_tasks(draft, tasks)
     param_rows = [
-        _plan_param_row(i, p, defaults.get(p.key), cb) for i, p in enumerate(draft.params)
+        _plan_param_row(
+            i,
+            p,
+            plan_service.default_summary(plan_task_list, p.key),
+            cb,
+        )
+        for i, p in enumerate(draft.params)
     ]
 
     # 通知渠道（可多选；不勾选则执行完成后不发送通知）
@@ -681,9 +706,12 @@ def _plan_form(title, draft, tasks, defaults, channels, show_errors, cb):
                 if notification_templates_visible(draft, channels)
                 else []
             ),
-            section_title("执行参数（同名合并，计划内所有任务共享；此处填写的值覆盖任务默认值）"),
+            section_title(
+                "执行参数（同名合并）：各任务默认值一致时默认共享；"
+                "默认值与其它任务不同的任务沿用自身默认值，其任务默认值留空时才沿用此处批量值"
+            ),
             *param_rows,
-            section_title("单任务参数覆盖（只在需要不同值时填写，留空则沿用批量值）"),
+            section_title("单任务参数覆盖（只在需要不同值时填写，留空则沿用默认取值）"),
             *_override_sections(draft, tasks, cb),
             ft.Row(
                 [
@@ -709,10 +737,6 @@ def PlanView():
     channels = notify_store.get_channels()
     task_names_by_id = {t.id: t.name for t in tasks}
     channel_names_by_id = {c.id: c.name for c in channels}
-
-    defaults: dict = {}
-    if draft is not None:
-        defaults = plan_service.task_defaults(plan_service.plan_tasks(draft, tasks))
 
     def start_create(e):
         set_draft_index(None)
@@ -918,7 +942,9 @@ def PlanView():
 
     def on_param_flag(index, e):
         params = list(draft.params)
-        params[index] = replace(params[index], value="true" if e.control.value else "false")
+        checked = e.control.value  # 三态：True/False/None（None = 留空沿用默认取值）
+        value = "true" if checked is True else "false" if checked is False else ""
+        params[index] = replace(params[index], value=value)
         set_draft(replace(draft, params=params))
 
     def on_task_failure(e):
@@ -1245,7 +1271,6 @@ def PlanView():
                 "新建计划" if draft_index is None else "编辑计划",
                 draft,
                 tasks,
-                defaults,
                 channels,
                 show_errors,
                 cb,
