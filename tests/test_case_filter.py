@@ -1,11 +1,19 @@
 """用例筛选（子串/通配符/多维度组合）的测试。"""
 
-from views.task_view import (
+from services.case_filter import (
     CaseItem,
-    _filter_cases,
-    _is_canoe_script,
-    _match_filter,
-    _match_set,
+)
+from services.case_filter import (
+    filter_cases as _filter_cases,
+)
+from services.case_filter import (
+    is_canoe_script as _is_canoe_script,
+)
+from services.case_filter import (
+    match_filter as _match_filter,
+)
+from services.case_filter import (
+    match_set as _match_set,
 )
 
 
