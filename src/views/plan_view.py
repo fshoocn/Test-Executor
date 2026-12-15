@@ -11,6 +11,8 @@ from dataclasses import replace
 import flet as ft
 
 from models import (
+    CaseGate,
+    CasePassRule,
     FailureAction,
     NotificationMode,
     ParamKind,
@@ -42,8 +44,14 @@ from views.ui_kit import (
 )
 
 FAILURE_OPTIONS = [
-    ft.dropdown.Option(key=FailureAction.STOP.value, text="停止后续测试"),
-    ft.dropdown.Option(key=FailureAction.CONTINUE.value, text="继续后续测试"),
+    ft.dropdown.Option(key=FailureAction.STOP.value, text="必须全部通过才继续"),
+    ft.dropdown.Option(key=FailureAction.CONTINUE.value, text="失败不影响后续任务"),
+    ft.dropdown.Option(key=FailureAction.CASES.value, text="指定用例满足条件才继续"),
+]
+
+CASE_RULE_OPTIONS = [
+    ft.dropdown.Option(key=CasePassRule.ALL.value, text="所选用例全部通过"),
+    ft.dropdown.Option(key=CasePassRule.ANY.value, text="所选用例任一通过"),
 ]
 
 NOTIFY_MODE_OPTIONS = [
@@ -87,7 +95,7 @@ def _plan_param_row(i, p: TaskParam, summary: str, cb):
     )
     if p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG:
         value_control = ft.Checkbox(
-            label="批量值：勾选时传递该选项",
+            # label="批量值：勾选时传递该选项",
             value=p.value.strip().lower() == "true",
             tooltip=f"{summary}（需要任务默认值时请移出批量值）",
             on_change=lambda e, i=i: cb["param_flag"](i, e),
@@ -489,23 +497,74 @@ def _task_selection_ui(draft, tasks, cb):
             ),
             ft.Row(move_controls, spacing=6, tight=True),
         ]
-        if draft.needs_failure_action(name):
+        gate_summary_bar = None
+        if draft.needs_failure_action(task_id):
+            action = draft.failure_action(task_id)
             card_controls.append(
                 ft.Dropdown(
                     label="失败处理",
-                    value=draft.failure_action(name).value,
+                    value=action.value,
                     options=FAILURE_OPTIONS,
-                    width=150,
-                    data=name,
+                    width=220,
+                    data=task_id,
                     on_select=cb["task_failure"],
                 )
             )
+            if action == FailureAction.CASES:
+                gate = draft.task_case_gate.get(task_id) or CaseGate()
+                rule_text = (
+                    "所选用例任一通过"
+                    if gate.rule == CasePassRule.ANY
+                    else "所选用例全部通过"
+                )
+                selected_keys = (
+                    [k for k in gate.case_keys if k in set(task.case_keys)]
+                    if task is not None
+                    else []
+                )
+                configurable = task is not None and bool(task.case_keys)
+                if task is None:
+                    summary = "任务已不存在，无法配置判定用例"
+                    summary_color = ft.Colors.RED
+                elif not task.case_keys:
+                    summary = "该任务未筛选用例，无法配置判定用例"
+                    summary_color = ft.Colors.RED
+                elif selected_keys:
+                    summary = f"判定条件：{rule_text} · 已选 {len(selected_keys)} 条"
+                    summary_color = ft.Colors.GREY
+                else:
+                    summary = f"判定条件：{rule_text} · 尚未选择判定用例"
+                    summary_color = ft.Colors.RED
+                gate_summary_bar = ft.Row(
+                    [
+                        ft.Text(
+                            summary,
+                            size=12,
+                            color=summary_color,
+                            expand=True,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            tooltip="\n".join(selected_keys) if selected_keys else None,
+                        ),
+                        btn(
+                            "配置判定用例",
+                            lambda e, tid=task_id: cb["open_case_gate"](tid),
+                            disabled=not configurable,
+                        ),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
 
+        card_row = ft.Row(
+            card_controls,
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
         card = ft.Container(
-            content=ft.Row(
-                card_controls,
-                spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            content=(
+                ft.Column([card_row, gate_summary_bar], spacing=6)
+                if gate_summary_bar is not None
+                else card_row
             ),
             border=ft.Border.all(
                 1,
@@ -833,6 +892,7 @@ def PlanView():
     show_errors, set_show_errors = ft.use_state(False)
 
     tasks = task_store.get_tasks()
+    tasks_by_id = {t.id: t for t in tasks}
     channels = notify_store.get_channels()
     task_names_by_id = {t.id: t.name for t in tasks}
     channel_names_by_id = {c.id: c.name for c in channels}
@@ -849,6 +909,7 @@ def PlanView():
         plan = replace(
             plan,
             task_failure=plan.normalized_task_failure(),
+            task_case_gate=plan.normalized_task_case_gate(),
         )
         merged = plan_service.batch_params(plan, plan_service.plan_tasks(plan, tasks))
         set_draft(
@@ -907,9 +968,30 @@ def PlanView():
             except TemplateError as ex:
                 show_message(f"通知模板有误，请修正后再保存：\n{ex}", title="模板错误")
                 return
+        cleaned_gates: dict[str, CaseGate] = {}
+        for tid in draft.task_ids[:-1]:
+            if draft.task_failure.get(tid) != FailureAction.CASES:
+                continue
+            gate = draft.task_case_gate.get(tid) or CaseGate()
+            task = tasks_by_id.get(tid)
+            if task is not None:
+                allowed = set(task.case_keys)
+                gate = replace(
+                    gate,
+                    case_keys=[k for k in gate.case_keys if k in allowed],
+                )
+                if not gate.case_keys:
+                    show_message(
+                        f"任务「{task.name}」的失败处理为“按指定用例判定”，"
+                        "请至少选择一条判定用例。",
+                        title="保存失败",
+                    )
+                    return
+            cleaned_gates[tid] = gate
         plan = replace(
             draft,
             name=draft.name.strip(),
+            task_case_gate=cleaned_gates,
             overrides={
                 t: {k: v for k, v in vals.items() if v != ""}
                 for t, vals in draft.overrides.items()
@@ -918,6 +1000,7 @@ def PlanView():
         )
         plan.task_ids = list(dict.fromkeys(plan.task_ids))
         plan.task_failure = plan.normalized_task_failure()
+        plan.task_case_gate = plan.normalized_task_case_gate()
         if draft_index is None:
             plan_store.add_plan(plan)
         else:
@@ -972,12 +1055,19 @@ def PlanView():
     def on_field(field, e):
         set_draft(replace(draft, **{field: e.control.value or ""}))
 
-    def apply_task_ids(ids, policies=None):
+    def apply_task_ids(ids, policies=None, gates=None):
         ids = list(dict.fromkeys(ids))
         policies = dict(draft.task_failure if policies is None else policies)
+        gates = dict(draft.task_case_gate if gates is None else gates)
         previous_tasks = plan_service.plan_tasks(draft, tasks)  # 勾选变化前的任务集合
-        new_draft = replace(draft, task_ids=ids, task_failure=policies)
+        new_draft = replace(
+            draft,
+            task_ids=ids,
+            task_failure=policies,
+            task_case_gate=gates,
+        )
         new_draft.task_failure = new_draft.normalized_task_failure()
+        new_draft.task_case_gate = new_draft.normalized_task_case_gate()
         selected = set(ids)
         new_draft = replace(
             new_draft,
@@ -997,6 +1087,7 @@ def PlanView():
     def on_task_toggle(e):
         ids = list(draft.task_ids)
         policies = dict(draft.task_failure)
+        gates = dict(draft.task_case_gate)
         if e.control.value:
             if e.control.data not in ids:
                 ids.append(e.control.data)
@@ -1004,7 +1095,8 @@ def PlanView():
             if e.control.data in ids:
                 ids.remove(e.control.data)
             policies.pop(e.control.data, None)  # 取消勾选时清掉其失败处理设置
-        apply_task_ids(ids, policies)
+            gates.pop(e.control.data, None)
+        apply_task_ids(ids, policies, gates)
 
     def on_task_move(task_id, offset):
         ids = plan_service.move_task_by_offset(
@@ -1068,11 +1160,166 @@ def PlanView():
         set_draft(replace(draft, params=params))
 
     def on_task_failure(e):
+        task_id = e.control.data
+        action = FailureAction(e.control.value)
         policies = dict(draft.task_failure)
-        policies[e.control.data] = FailureAction(e.control.value)
-        new_draft = replace(draft, task_failure=policies)
+        policies[task_id] = action
+        gates = dict(draft.task_case_gate)
+        if action == FailureAction.CASES:
+            gates.setdefault(task_id, CaseGate())
+        new_draft = replace(draft, task_failure=policies, task_case_gate=gates)
         new_draft.task_failure = new_draft.normalized_task_failure()
+        new_draft.task_case_gate = new_draft.normalized_task_case_gate()
         set_draft(new_draft)
+
+    def open_case_gate(task_id):
+        task = tasks_by_id.get(task_id)
+        current = draft.task_case_gate.get(task_id) or CaseGate()
+        available_keys = list(task.case_keys) if task is not None else []
+        available_set = set(available_keys)
+        dialog_rule = current.rule
+        dialog_keys = {k for k in current.case_keys if k in available_set}
+        dialog_error = ""
+
+        def close(_=None):
+            ft.context.page.pop_dialog()
+
+        def on_dialog_rule_change(event):
+            nonlocal dialog_rule
+            dialog_rule = CasePassRule(event.control.value)
+
+        def on_dialog_case_toggle(event):
+            nonlocal dialog_error
+            dialog_error = ""
+            key = str(event.control.data)
+            if event.control.value:
+                dialog_keys.add(key)
+            else:
+                dialog_keys.discard(key)
+
+        def select_all(_=None):
+            nonlocal dialog_error
+            dialog_error = ""
+            dialog_keys.update(available_keys)
+            ft.context.page.pop_dialog()
+            show_dialog()
+
+        def clear_all(_=None):
+            nonlocal dialog_error
+            dialog_error = ""
+            dialog_keys.clear()
+            ft.context.page.pop_dialog()
+            show_dialog()
+
+        def save_dialog(_=None):
+            nonlocal dialog_error
+            if available_keys and not dialog_keys:
+                dialog_error = "请至少选择一条判定用例。"
+                ft.context.page.pop_dialog()
+                show_dialog()
+                return
+            keys = [k for k in available_keys if k in dialog_keys]
+            gates = dict(draft.task_case_gate)
+            gates[task_id] = CaseGate(case_keys=keys, rule=dialog_rule)
+            new_draft = replace(draft, task_case_gate=gates)
+            new_draft.task_case_gate = new_draft.normalized_task_case_gate()
+            set_draft(new_draft)
+            close()
+
+        def show_dialog():
+            controls: list[ft.Control] = [
+                ft.Text(
+                    f"任务「{task.name if task is not None else task_id}」结束后，"
+                    "满足以下条件才继续执行后续任务。",
+                    size=12,
+                    color=ft.Colors.GREY,
+                ),
+                ft.Dropdown(
+                    label="判定方式",
+                    value=dialog_rule.value,
+                    options=CASE_RULE_OPTIONS,
+                    width=320,
+                    on_select=on_dialog_rule_change,
+                ),
+                ft.Text(
+                    "判定用例（仅可选该任务已勾选的用例）",
+                    size=12,
+                    color=ft.Colors.GREY,
+                ),
+            ]
+            if available_keys:
+                controls.append(
+                    ft.Row(
+                        [
+                            btn("全选", select_all),
+                            btn("清空", clear_all),
+                        ],
+                        spacing=8,
+                    )
+                )
+                checks = [
+                    ft.Checkbox(
+                        label=key,
+                        value=key in dialog_keys,
+                        data=key,
+                        tooltip=key,
+                        on_change=on_dialog_case_toggle,
+                    )
+                    for key in available_keys
+                ]
+                controls.append(
+                    ft.Container(
+                        content=ft.Column(
+                            checks,
+                            spacing=0,
+                            scroll=ft.ScrollMode.AUTO,
+                        ),
+                        height=min(320, 36 * len(checks) + 8),
+                        border=ft.Border.all(1, ft.Colors.GREY_300),
+                        border_radius=6,
+                        padding=6,
+                    )
+                )
+            else:
+                controls.append(
+                    ft.Text(
+                        "该任务未筛选用例，无法指定判定用例（请先在任务页勾选用例）",
+                        size=12,
+                        color=ft.Colors.RED,
+                    )
+                )
+            if dialog_error:
+                controls.append(
+                    ft.Text(dialog_error, size=12, color=ft.Colors.RED)
+                )
+            ft.context.page.show_dialog(
+                ft.AlertDialog(
+                    modal=True,
+                    title=ft.Text(
+                        "指定用例判定配置",
+                        size=18,
+                        weight=ft.FontWeight.BOLD,
+                    ),
+                    content=ft.Column(
+                        controls,
+                        width=560,
+                        scroll=ft.ScrollMode.AUTO,
+                        spacing=10,
+                        tight=True,
+                    ),
+                    actions=[
+                        btn(
+                            "保存",
+                            save_dialog,
+                            primary=True,
+                            disabled=not available_keys,
+                        ),
+                        btn("取消", close),
+                    ],
+                )
+            )
+
+        show_dialog()
 
     def on_notify_toggle(e):
         ids = set(draft.notify_channel_ids)
@@ -1372,6 +1619,7 @@ def PlanView():
         "param_remove": on_param_remove,
         "override": on_override,
         "task_failure": on_task_failure,
+        "open_case_gate": open_case_gate,
         "save": on_save,
         "cancel": on_cancel,
     }

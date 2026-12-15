@@ -3,6 +3,8 @@
 from dataclasses import replace
 
 from models import (
+    CaseGate,
+    CasePassRule,
     FailureAction,
     NotificationMode,
     ParamKind,
@@ -87,6 +89,57 @@ def test_failure_policy_is_removed_for_last_and_single_task():
     )
     assert single.normalized_task_failure() == {}
     assert single.to_dict()["task_failure"] == {}
+
+
+def test_case_gate_policy_round_trip_and_normalization():
+    """指定用例判定策略随计划往返，且只保留中间任务且策略为按用例判定的配置。"""
+    plan = TestPlan(
+        task_ids=["A", "B", "C"],
+        task_failure={"A": FailureAction.CASES, "B": FailureAction.STOP},
+        task_case_gate={
+            "A": CaseGate(
+                case_keys=["t.py/test_a", "t.py/test_b", "t.py/test_a"],
+                rule=CasePassRule.ANY,
+            ),
+            "B": CaseGate(case_keys=["t.py/test_c"]),
+            "C": CaseGate(case_keys=["t.py/test_d"]),
+            "ghost": CaseGate(case_keys=["t.py/test_e"]),
+        },
+    )
+
+    clone = TestPlan.from_dict(plan.to_dict())
+
+    assert clone.case_gate("A") == CaseGate(
+        case_keys=["t.py/test_a", "t.py/test_b"],
+        rule=CasePassRule.ANY,
+    )
+    assert clone.case_gate("B") is None
+    assert clone.case_gate("C") is None  # 末任务不保留策略
+    assert set(clone.task_case_gate) == {"A"}
+    assert clone.task_failure == {"A": FailureAction.CASES, "B": FailureAction.STOP}
+    assert TestPlan.from_dict(clone.to_dict()) == clone
+
+    bad = TestPlan.from_dict({
+        "name": "P",
+        "task_ids": ["A", "B"],
+        "task_failure": {"A": "cases"},
+        "task_case_gate": {"A": {"case_keys": ["t.py/test_a"], "rule": "bogus"}},
+    })
+    assert bad.case_gate("A") == CaseGate(
+        case_keys=["t.py/test_a"],
+        rule=CasePassRule.ALL,
+    )
+
+
+def test_drop_task_removes_case_gate():
+    plan = TestPlan(
+        task_ids=["A", "B", "C"],
+        task_failure={"A": FailureAction.CASES},
+        task_case_gate={"A": CaseGate(case_keys=["t.py/test_a"])},
+    )
+
+    assert plan.drop_task("A")
+    assert plan.task_case_gate == {}
 
 
 def test_plan_round_trip():

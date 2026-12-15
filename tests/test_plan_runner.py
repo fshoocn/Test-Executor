@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 
 from models import (
+    CaseGate,
+    CasePassRule,
     ExecResult,
     FailureAction,
     NotificationMode,
@@ -115,6 +117,165 @@ def test_continue_policy_runs_all(tmp_path, monkeypatch):
         RunStatus.PASSED,
     ]
     assert run.status == RunStatus.FAILED  # 含失败任务
+
+
+def _run_case_gate(tmp_path, monkeypatch, *, rule, case_keys, case_results, ok=False):
+    """执行 T1（给出指定用例结果）→ T2，返回（调用列表, 运行记录）。"""
+    _fresh_store(tmp_path, monkeypatch)
+    calls = []
+
+    def fake(task, params, log):
+        calls.append(task.name)
+        if task.name == "T1":
+            return ExecResult(
+                ok=ok,
+                passed=sum(1 for s in case_results.values() if s == "passed"),
+                failed=sum(1 for s in case_results.values() if s == "failed"),
+                total=len(case_results),
+                case_results=dict(case_results),
+            )
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    tasks = [Task(name="T1"), Task(name="T2")]
+    plan = TestPlan(
+        name="P",
+        task_ids=[t.id for t in tasks],
+        task_failure={tasks[0].id: FailureAction.CASES},
+        task_case_gate={
+            tasks[0].id: CaseGate(case_keys=list(case_keys), rule=rule)
+        },
+    )
+    run = _run_sync(plan, tasks, monkeypatch, fake)
+    return calls, run
+
+
+def test_case_gate_all_passed_continues_despite_other_failures(tmp_path, monkeypatch):
+    """策略：指定用例全部通过即继续，即使该任务其他用例失败。"""
+    calls, run = _run_case_gate(
+        tmp_path,
+        monkeypatch,
+        rule=CasePassRule.ALL,
+        case_keys=["test_a.py/test_good"],
+        case_results={
+            "test_a::test_good": "passed",
+            "test_a::test_other": "failed",
+        },
+    )
+
+    assert calls == ["T1", "T2"]
+    assert [t.status for t in run.tasks] == [RunStatus.FAILED, RunStatus.PASSED]
+    assert run.status == RunStatus.FAILED  # 任务本身仍记为失败
+    assert any("指定用例全部通过" in line for line in run.logs)
+
+
+def test_case_gate_all_requires_every_selected_case(tmp_path, monkeypatch):
+    """策略：所选用例全部通过才继续；任一未通过则停止后续任务。"""
+    calls, run = _run_case_gate(
+        tmp_path,
+        monkeypatch,
+        rule=CasePassRule.ALL,
+        case_keys=["test_a.py/test_good", "test_a.py/test_bad"],
+        case_results={
+            "test_a::test_good": "passed",
+            "test_a::test_bad": "failed",
+        },
+    )
+
+    assert calls == ["T1"]
+    assert run.tasks[1].status == RunStatus.SKIPPED
+    assert run.status == RunStatus.FAILED
+
+
+def test_case_gate_any_continues_when_one_selected_case_passes(tmp_path, monkeypatch):
+    """策略：所选用例任一通过即继续。"""
+    calls, run = _run_case_gate(
+        tmp_path,
+        monkeypatch,
+        rule=CasePassRule.ANY,
+        case_keys=["test_a.py/test_good", "test_a.py/test_bad"],
+        case_results={
+            "test_a::test_good": "passed",
+            "test_a::test_bad": "failed",
+        },
+    )
+
+    assert calls == ["T1", "T2"]
+    assert run.tasks[1].status == RunStatus.PASSED
+
+
+def test_case_gate_treats_skipped_or_missing_as_not_passed(tmp_path, monkeypatch):
+    """指定用例被跳过或未出现在结果中均视为未通过。"""
+    calls, run = _run_case_gate(
+        tmp_path,
+        monkeypatch,
+        rule=CasePassRule.ANY,
+        case_keys=["test_a.py/test_skipped", "test_a.py/test_missing"],
+        case_results={"test_a::test_skipped": "skipped"},
+    )
+
+    assert calls == ["T1"]
+    assert run.tasks[1].status == RunStatus.SKIPPED
+
+
+def test_case_gate_empty_selection_stops_subsequent_tasks(tmp_path, monkeypatch):
+    """未选择任何判定用例时保守停止后续任务。"""
+    calls, run = _run_case_gate(
+        tmp_path,
+        monkeypatch,
+        rule=CasePassRule.ALL,
+        case_keys=[],
+        case_results={"test_a::test_good": "passed"},
+        ok=True,
+    )
+
+    assert calls == ["T1"]
+    assert run.tasks[1].status == RunStatus.SKIPPED
+    assert any("未指定用于判定的用例" in line for line in run.logs)
+
+
+def test_case_gate_matches_class_and_parametrized_pytest_results(tmp_path, monkeypatch):
+    """任务用例 key 能命中 pytest 的类方法/参数化/带 rootdir 前缀结果名。"""
+    calls, run = _run_case_gate(
+        tmp_path,
+        monkeypatch,
+        rule=CasePassRule.ALL,
+        case_keys=["sub/test_b.py/test_param", "test_a.py/TestC/test_method"],
+        case_results={
+            "sub.test_b::test_param[1]": "passed",
+            "sub.test_b::test_param[2]": "passed",
+            "root.test_a.TestC::test_method": "passed",
+        },
+    )
+
+    assert calls == ["T1", "T2"]
+
+
+def test_missing_task_with_case_gate_stops_remaining(tmp_path, monkeypatch):
+    """缺失任务配置为按指定用例判定时无法满足条件，跳过剩余任务。"""
+    _fresh_store(tmp_path, monkeypatch)
+    calls = []
+
+    def fake(task, params, log):
+        calls.append(task.name)
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    monkeypatch.setattr(plan_runner, "_execute_task", fake)
+    t2 = Task(name="T2")
+    plan = TestPlan(
+        name="P",
+        task_ids=["ghost-id", t2.id],
+        task_failure={"ghost-id": FailureAction.CASES},
+        task_case_gate={"ghost-id": CaseGate(case_keys=["t.py/test_x"])},
+    )
+    run = PlanRun(
+        plan_name="P",
+        status=RunStatus.RUNNING,
+        tasks=[TaskResult(name="<缺失任务 ghost-id>"), TaskResult(name="T2")],
+    )
+    plan_runner._execute(run, plan, [None, t2])
+
+    assert calls == []
+    assert run.tasks[1].status == RunStatus.SKIPPED
 
 
 def test_combined_task_and_plan_notifications(tmp_path, monkeypatch):
@@ -257,6 +418,10 @@ def test_pytest_task_execution(tmp_path, monkeypatch):
 
     assert not res.ok
     assert (res.total, res.passed, res.failed) == (2, 1, 1)
+    assert res.case_results == {
+        "test_ok::test_pass": "passed",
+        "test_bad::test_fail": "failed",
+    }
     assert any("pytest" in line for line in logs)
     assert any("执行命令" in line and "-m pytest" in line for line in logs)
     # 产物：junit 报告 + 输出日志

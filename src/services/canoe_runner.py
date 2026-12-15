@@ -36,7 +36,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from models import ExecResult
+from models import ExecResult, TestResult
 from services import app_log, paths, run_control
 
 logger = app_log.get_logger(__name__)
@@ -83,6 +83,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
     report_paths: list[str] = []
     fail_details: list[str] = []
     failed_case_names: list[str] = []
+    case_results: dict[str, str] = {}
     app = None
     try:
         if not _ensure_canoe_idle(slog):
@@ -117,6 +118,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             if res.failed:
                 fail_details.append(res.message)
             failed_case_names.extend(res.failed_case_names)
+            case_results.update(res.case_results)
         ok = failed == 0 and passed > 0 and not abort_reason
         message = f"通过 {passed} / 失败 {failed} / 跳过 {skipped} / 参与用例 {total}"
         if fail_details:
@@ -133,6 +135,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             html_report_path="；".join(dict.fromkeys(report_paths)),
             test_report_path="；".join(dict.fromkeys(report_paths)),
             failed_case_names=list(dict.fromkeys(failed_case_names)),
+            case_results=case_results,
         )
     except Exception as ex:
         logger.exception("CANoe 任务执行异常")
@@ -147,6 +150,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             html_report_path="；".join(dict.fromkeys(report_paths)),
             test_report_path="；".join(dict.fromkeys(report_paths)),
             failed_case_names=list(dict.fromkeys(failed_case_names)),
+            case_results=case_results,
         )
     finally:
         # app 只可能是本程序打开的实例（有用户 CANoe 在运行时已提前中止），
@@ -210,17 +214,21 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
     passed = failed = skipped = 0
     fail_names: list[str] = []
     failed_case_names: list[str] = []
+    case_results: dict[str, str] = {}
     for tc_name, tc_info in tc_dict.items():
         verdict = tc_info.get("verdict", NOT_AVAILABLE)
         if verdict == NOT_AVAILABLE:
             skipped += 1  # 未勾选/未执行
+            case_results[tc_name] = TestResult.SKIPPED.value
             continue
         if verdict == PASSED:
             passed += 1
+            case_results[tc_name] = TestResult.PASSED.value
         else:
             failed += 1
             fail_names.append(f"{tc_name}({tc_info.get('verdict_name', 'Unknown')})")
             failed_case_names.append(tc_name)
+            case_results[tc_name] = TestResult.FAILED.value
 
     missing = [n for n in case_names if n not in tc_dict]
     if missing:
@@ -257,6 +265,7 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
         html_report_path=report_path,
         test_report_path=report_path,
         failed_case_names=list(dict.fromkeys(failed_case_names)),
+        case_results=case_results,
     )
 
 

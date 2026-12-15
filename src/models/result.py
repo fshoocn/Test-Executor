@@ -52,6 +52,8 @@ class ExecResult:
     html_report_path: str = ""
     test_report_path: str = ""
     failed_case_names: list[str] = field(default_factory=list)  # 失败用例名
+    # 单条用例结果（用例名 → passed/failed/skipped），供计划按指定用例判定使用
+    case_results: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

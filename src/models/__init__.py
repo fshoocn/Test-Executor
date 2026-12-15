@@ -8,7 +8,7 @@ from .notification import (
     DEFAULT_TASK_TEMPLATE,
     NotificationChannel,
 )
-from .plan import FailureAction, NotificationMode, TestPlan
+from .plan import CaseGate, CasePassRule, FailureAction, NotificationMode, TestPlan
 from .result import ExecResult, PlanRun, RunStatus, TaskResult
 from .script import PytestOption, Script
 from .task import ParamKind, ParamSource, Task, TaskParam
@@ -26,6 +26,8 @@ __all__ = [
     "ParamKind",
     "TestPlan",
     "FailureAction",
+    "CaseGate",
+    "CasePassRule",
     "NotificationMode",
     "ExecResult",
     "PlanRun",

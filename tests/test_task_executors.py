@@ -100,6 +100,33 @@ def test_pytest_junit_parser_collects_failed_case_names(tmp_path):
     ]
 
 
+def test_pytest_junit_details_include_per_case_statuses(tmp_path):
+    """JUnit 解析同时给出每条用例状态，供计划按指定用例判定。"""
+    xml_path = tmp_path / "junit.xml"
+    xml_path.write_text(
+        """<testsuites>
+  <testsuite name="pytest" tests="3" failures="1" errors="0" skipped="1">
+    <testcase classname="tests.test_demo" name="test_ok" time="0"/>
+    <testcase classname="tests.test_demo" name="test_fail" time="0"><failure message="bad"/></testcase>
+    <testcase classname="tests.test_demo" name="test_skip" time="0"><skipped/></testcase>
+  </testsuite>
+</testsuites>""",
+        encoding="utf-8",
+    )
+
+    total, passed, failed, skipped, failed_names, case_results = (
+        task_executors.PytestExecutor()._parse_junit_details(xml_path)
+    )
+
+    assert (total, passed, failed, skipped) == (3, 1, 1, 1)
+    assert failed_names == ["tests.test_demo::test_fail"]
+    assert case_results == {
+        "tests.test_demo::test_ok": "passed",
+        "tests.test_demo::test_fail": "failed",
+        "tests.test_demo::test_skip": "skipped",
+    }
+
+
 def test_pytest_html_report_path_is_extracted(tmp_path):
     """--html 生成的 HTML 路径应作为用户测试报告暴露。"""
     folder = tmp_path / "html_scripts"

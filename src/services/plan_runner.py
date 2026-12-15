@@ -11,6 +11,8 @@ import time
 from datetime import datetime
 
 from models import (
+    CaseGate,
+    CasePassRule,
     ExecResult,
     FailureAction,
     NotificationMode,
@@ -20,6 +22,7 @@ from models import (
     TaskParam,
     TaskResult,
     TestPlan,
+    TestResult,
 )
 from services import (
     app_log,
@@ -33,6 +36,109 @@ from services import (
 logger = app_log.get_logger(__name__)
 
 _start_lock = threading.Lock()  # 发起计划的检查+登记必须原子（同一时刻只允许一个运行中的任务）
+
+
+def _case_key_parts(key: str) -> list[str]:
+    """把任务用例 key（文件/类/用例）或 pytest node id 拆成路径段。"""
+    if "::" in key:
+        head, *rest = key.split("::")
+        return [p for p in head.replace("\\", "/").split("/") if p] + rest
+    return [p for p in key.replace("\\", "/").split("/") if p]
+
+
+def _case_key_matches_result(key: str, result_name: str, *, exact: bool) -> bool:
+    """判断任务用例 key 是否命中执行结果中的用例名。
+
+    - pytest 结果名为 ``classname::用例名``：按文件路径/类名/用例名匹配，
+      ``exact=False`` 时允许 classname 带 rootdir 前缀；
+    - CANoe 等结果名为用例名：与 key 末段匹配。
+    """
+    key = key.strip()
+    result_name = result_name.strip()
+    if not key or not result_name:
+        return False
+    if key == result_name:
+        return True
+    key_parts = _case_key_parts(key)
+    if not key_parts:
+        return False
+    if "::" in result_name:
+        classname, _, func = result_name.partition("::")
+        func_base = func.split("[", 1)[0]
+        key_func = key_parts[-1]
+        if "[" in key_func:
+            if key_func != func:
+                return False
+        elif key_func != func_base:
+            return False
+        file_idx = next(
+            (i for i, part in enumerate(key_parts) if part.lower().endswith(".py")),
+            None,
+        )
+        if file_idx is None:
+            return False
+        module_parts = [*key_parts[:file_idx], key_parts[file_idx][:-3]]
+        class_parts = key_parts[file_idx + 1:-1]
+        expected = ".".join([*module_parts, *class_parts])
+        if not expected:
+            return False
+        if classname == expected:
+            return True
+        return not exact and classname.endswith("." + expected)
+    return key_parts[-1] == result_name
+
+
+def _matched_case_statuses(key: str, case_results: dict[str, str]) -> list[str]:
+    """取出命中某用例 key 的全部结果状态（优先精确匹配，否则按路径后缀匹配）。"""
+    exact = [
+        status
+        for name, status in case_results.items()
+        if _case_key_matches_result(key, name, exact=True)
+    ]
+    if exact:
+        return exact
+    return [
+        status
+        for name, status in case_results.items()
+        if _case_key_matches_result(key, name, exact=False)
+    ]
+
+
+def _case_gate_met(gate: CaseGate | None, res: ExecResult) -> tuple[bool, str]:
+    """按指定用例判定是否满足继续条件，返回（是否满足, 说明）。"""
+    if gate is None:
+        return False, "未配置指定用例判定"
+    selected = list(dict.fromkeys(key for key in gate.case_keys if key.strip()))
+    if not selected:
+        return False, "未指定用于判定的用例"
+    key_results: list[tuple[str, bool]] = []
+    for key in selected:
+        statuses = _matched_case_statuses(key, res.case_results)
+        passed = bool(statuses) and all(
+            status == TestResult.PASSED.value for status in statuses
+        )
+        key_results.append((key, passed))
+    if gate.rule == CasePassRule.ANY:
+        passed_keys = [key for key, passed in key_results if passed]
+        if passed_keys:
+            return True, f"指定用例任一通过（通过：{'、'.join(passed_keys)}）"
+        return False, "指定用例均未通过"
+    failed_keys = [key for key, passed in key_results if not passed]
+    if not failed_keys:
+        return True, f"指定用例全部通过（共 {len(selected)} 条）"
+    return False, f"指定用例未全部通过（未通过：{'、'.join(failed_keys)}）"
+
+
+def _failure_policy_text(plan: TestPlan, task_id: str, action: FailureAction) -> str:
+    """失败处理策略的中文说明（用于日志）。"""
+    if action == FailureAction.STOP:
+        return "必须全部通过才继续"
+    if action == FailureAction.CONTINUE:
+        return "失败不影响后续任务"
+    gate = plan.case_gate(task_id)
+    count = len(gate.case_keys) if gate is not None else 0
+    rule = "任一通过" if gate is not None and gate.rule == CasePassRule.ANY else "全部通过"
+    return f"指定用例{rule}才继续（已选 {count} 条）"
 
 
 def start_plan_run(plan: TestPlan, all_tasks: list[Task]) -> PlanRun:
@@ -130,22 +236,24 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
             continue
 
         if task is None:
+            action = plan.failure_action(plan.task_ids[idx])
+            policy_text = _failure_policy_text(plan, plan.task_ids[idx], action)
             result.status = RunStatus.FAILED
             result.message = "任务不存在（可能已被删除）"
             log(f"!! 计划引用的任务 [{result.name}] 不存在（可能已被删除），标记为失败")
             run_store.touch(run)
-            if plan.failure_action(plan.task_ids[idx]) == FailureAction.STOP:
+            if action == FailureAction.CONTINUE:
+                log(f"任务 [{result.name}] 失败，但策略为“{policy_text}”，继续后续任务")
+            else:
                 aborted = True
-                log(f"任务 [{result.name}] 失败且策略为“停止后续测试”，跳过剩余任务")
+                log(f"任务 [{result.name}] 失败且策略为“{policy_text}”，跳过剩余任务")
             continue
 
         action = plan.failure_action(task.id)
+        policy_text = _failure_policy_text(plan, task.id, action)
         result.status = RunStatus.RUNNING
         run_store.touch(run)
-        log(
-            f"—— 任务 [{task.name}] 开始"
-            f"（失败处理：{'停止后续测试' if action == FailureAction.STOP else '继续后续测试'}）"
-        )
+        log(f"—— 任务 [{task.name}] 开始（失败处理：{policy_text}）")
 
         params = plan_service.task_run_params(plan, task)
         started = time.time()
@@ -203,9 +311,17 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
         if run_control.is_cancelled():
             cancelled = True
             log(f"任务 [{task.name}] 被用户取消，跳过剩余任务")
-        elif not res.ok and action == FailureAction.STOP:
+        elif action == FailureAction.STOP and not res.ok:
             aborted = True
-            log(f"任务 [{task.name}] 失败且策略为“停止后续测试”，跳过剩余任务")
+            log(f"任务 [{task.name}] 失败且策略为“{policy_text}”，跳过剩余任务")
+        elif action == FailureAction.CASES:
+            gate_met, gate_desc = _case_gate_met(plan.case_gate(task.id), res)
+            if gate_met:
+                if not res.ok:
+                    log(f"任务 [{task.name}] 未全部通过，但{gate_desc}，继续后续任务")
+            else:
+                aborted = True
+                log(f"任务 [{task.name}] {gate_desc}，跳过剩余任务")
 
     statuses = [t.status for t in run.tasks]
     if cancelled or run_control.is_cancelled():

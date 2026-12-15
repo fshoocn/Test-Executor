@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam
+from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam, TestResult
 from services import app_log, paths, pytest_options, python_runtime, run_control
 
 logger = app_log.get_logger(__name__)
@@ -172,7 +172,14 @@ class PytestExecutor:
             cmd, folder, env, output_path, log, timeout_s
         )
 
-        total, passed, failed, skipped, failed_case_names = self._parse_junit(xml_path)
+        (
+            total,
+            passed,
+            failed,
+            skipped,
+            failed_case_names,
+            case_results,
+        ) = self._parse_junit_details(xml_path)
         html_report_path = self._html_report_path(option_args, folder)
         test_report_path = html_report_path
         if stop_reason:
@@ -191,6 +198,7 @@ class PytestExecutor:
                 html_report_path=html_report_path,
                 test_report_path=test_report_path,
                 failed_case_names=failed_case_names,
+                case_results=case_results,
             )
         ok = returncode == 0 and passed > 0  # 与 CANoe 口径一致：无失败且至少 1 条实际通过
         message = ""
@@ -217,6 +225,7 @@ class PytestExecutor:
             html_report_path=html_report_path,
             test_report_path=test_report_path,
             failed_case_names=failed_case_names,
+            case_results=case_results,
         )
 
     def _run_child(self, cmd, folder, env, output_path, log, timeout_s):
@@ -365,6 +374,13 @@ class PytestExecutor:
 
         失败 = failures + errors（setup 错误也计入）；跳过不计入通过。
         """
+        total, passed, failed, skipped, failed_case_names, _ = self._parse_junit_details(xml_path)
+        return total, passed, failed, skipped, failed_case_names
+
+    def _parse_junit_details(
+        self, xml_path: Path
+    ) -> tuple[int, int, int, int, list[str], dict[str, str]]:
+        """解析 JUnit XML，额外返回单条用例结果（用例名 → passed/failed/skipped）。"""
         try:
             root = ET.parse(xml_path).getroot()
             suite = root
@@ -374,21 +390,32 @@ class PytestExecutor:
             failed = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
             skipped = int(suite.get("skipped", 0))
             failed_case_names: list[str] = []
+            case_results: dict[str, str] = {}
             for testcase in root.iter("testcase"):
-                if testcase.find("failure") is None and testcase.find("error") is None:
-                    continue
                 classname = (testcase.get("classname") or "").strip()
                 name = (testcase.get("name") or "").strip()
                 display_name = f"{classname}::{name}" if classname and name else (name or classname)
+                has_failure = (
+                    testcase.find("failure") is not None or testcase.find("error") is not None
+                )
+                is_skipped = testcase.find("skipped") is not None
+                if has_failure:
+                    status = TestResult.FAILED.value
+                elif is_skipped:
+                    status = TestResult.SKIPPED.value
+                else:
+                    status = TestResult.PASSED.value
                 if display_name:
+                    case_results[display_name] = status
+                if has_failure and display_name:
                     failed_case_names.append(display_name)
             if total == 0:
                 total = sum(1 for _ in root.iter("testcase"))
             passed = max(0, total - failed - skipped)
-            return total, passed, failed, skipped, failed_case_names
+            return total, passed, failed, skipped, failed_case_names, case_results
         except (ET.ParseError, OSError, ValueError):
             logger.exception("解析 JUnit 报告失败，用例统计记为 0：%s", xml_path)
-            return 0, 0, 0, 0, []
+            return 0, 0, 0, 0, [], {}
 
 
 class CanoeExecutor:
