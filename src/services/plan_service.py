@@ -73,6 +73,12 @@ def is_shared_default(tasks: list[Task], key: tuple[str, str]) -> bool:
     return len(default_value_groups(tasks, key)) <= 1
 
 
+def shared_default(tasks: list[Task], key: tuple[str, str]) -> str:
+    """各任务该参数的共同默认值（不一致或无值时为 ``""``）。"""
+    groups = default_value_groups(tasks, key)
+    return next(iter(groups)) if len(groups) == 1 else ""
+
+
 def default_summary(tasks: list[Task], key: tuple[str, str]) -> str:
     """某参数的任务默认值摘要：一致 → “任务默认值：X”；不一致 → 逐任务列出。"""
     groups = default_value_groups(tasks, key)
@@ -84,15 +90,19 @@ def default_summary(tasks: list[Task], key: tuple[str, str]) -> str:
     return "各任务默认值不一致：" + "、".join(parts)
 
 
-def _initial_batch_value(default: TaskParam) -> str:
+def _initial_batch_value(default: TaskParam, shared: str = "") -> str:
     """新加入批量值时该行的初始值。
 
-    开关在批量值中始终是显式两态（勾选/不勾选），未设置时取任务默认值
-    （缺省视为不勾选）；其它形式留空表示沿用各任务默认值。
+    - 各任务值一致时直接预填该值（含开关：共同 true → 勾选，共同 false → 不勾选），
+      打开计划就能看到当前共享的值；
+    - 开关在批量值中始终是显式两态（勾选/不勾选）：各任务无共同值（如默认
+      不一致或均未设置）时按不勾选处理，避免显示与执行取值不一致；
+    - 其余情况留空，表示沿用各任务默认值。
     """
-    if default.source == ParamSource.OPTION and default.kind == ParamKind.FLAG:
-        return "true" if default.value.strip().lower() == "true" else "false"
-    return ""
+    is_flag = default.source == ParamSource.OPTION and default.kind == ParamKind.FLAG
+    if is_flag:
+        return "true" if shared.strip().lower() == "true" else "false"
+    return shared
 
 
 def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
@@ -100,7 +110,8 @@ def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
 
     - 列表成员即“批量值参数”：同名只填一次，计划内共享；
     - 清理孤儿行（参数已不在所选任务中）；
-    - 各任务默认值一致（或均未设置）的参数自动加入批量值（默认共享）；
+    - 各任务默认值一致（或均未设置）的参数自动加入批量值（默认共享），
+      并以其共同默认值预填，打开计划即可看到当前共享的值；
       默认值不一致的参数不自动加入，由各任务单独设置（单任务参数区默认
       填入各自默认值）；
     - 已移出批量值的参数以单任务覆盖记录（默认填入各任务默认值），
@@ -114,7 +125,7 @@ def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
     for key, default in defaults.items():
         value = stored[key] if key in stored else ""
         if not value:
-            value = _initial_batch_value(default)
+            value = _initial_batch_value(default, shared_default(tasks, key))
         if key in stored or (
             param_id(default) not in demoted and is_shared_default(tasks, key)
         ):
@@ -157,7 +168,7 @@ def add_batch_param(
         tid: {pid: v for pid, v in vals.items() if pid != param_id(template)}
         for tid, vals in overrides.items()
     }
-    return [*params, replace(template, value=_initial_batch_value(template))], new_overrides
+    return [*params, replace(template, value=_initial_batch_value(template, shared_default(tasks, key)))], new_overrides
 
 
 def task_run_params(plan: TestPlan, task: Task) -> list[TaskParam]:

@@ -313,9 +313,9 @@ def test_env_and_option_with_same_name_do_not_merge():
     )
     merged = plan_service.batch_params(TestPlan(task_ids=[task.id]), [task])
     assert [(p.source, p.name, p.value) for p in merged] == [
-        (ParamSource.ENV, "X", ""),
-        (ParamSource.OPTION, "X", ""),
-    ]  # 批量值行留空 = 沿用各任务默认值（env / opt）
+        (ParamSource.ENV, "X", "env"),
+        (ParamSource.OPTION, "X", "opt"),
+    ]  # 两条参数互不合并；值相同（仅一个任务）→ 预填共享值
 
 
 def test_task_run_params_precedence():
@@ -425,6 +425,34 @@ def test_task_run_params_membership_precedence():
     plan.overrides = {}
     assert plan_service.task_run_params(plan, a)[0].value == "http://x"
     assert plan_service.task_run_params(plan, b)[0].value == "http://y"
+
+
+def test_shared_default_is_prefilled_in_batch():
+    """所有任务某参数值一致时（含开关），批量值行直接预填该值；不一致的
+    不进入批量值；均未设置的留空（开关不勾选）。"""
+    def task(name, model="fast", nofarm="true", opt=""):
+        return Task(
+            name=name,
+            params=[
+                TaskParam(name="BASE_URL", value="http://x"),
+                TaskParam(name="MODE", value=model),
+                TaskParam(name="OPT", value=opt),
+                TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value=nofarm),
+            ],
+        )
+
+    a, b = task("A", model="fast"), task("B", model="slow")
+    rows = {p.name: p.value for p in plan_service.batch_params(TestPlan(task_ids=[]), [a, b])}
+    assert rows == {
+        "BASE_URL": "http://x",  # 一致值 → 预填
+        "OPT": "",  # 均未设置 → 留空
+        "--nofarm": "true",  # 开关一致 true → 勾选
+    }  # MODE 不一致 → 不进入批量值
+
+    # 开关共同 false → 不勾选
+    c, d = task("C", nofarm="false"), task("D", nofarm="false")
+    rows = {p.name: p.value for p in plan_service.batch_params(TestPlan(task_ids=[]), [c, d])}
+    assert rows["--nofarm"] == "false"
 
 
 def test_batch_flag_is_explicit_two_state():
