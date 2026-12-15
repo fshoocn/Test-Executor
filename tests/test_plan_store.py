@@ -425,3 +425,39 @@ def test_task_run_params_membership_precedence():
     plan.overrides = {}
     assert plan_service.task_run_params(plan, a)[0].value == "http://x"
     assert plan_service.task_run_params(plan, b)[0].value == "http://y"
+
+
+def test_batch_flag_is_explicit_two_state():
+    """开关在批量值中为显式两态：自动加入时取任务默认（缺省不勾选），
+    移出批量值后回到各任务默认值。"""
+    a = Task(
+        name="A",
+        params=[TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true")],
+    )
+    b = Task(
+        name="B",
+        params=[TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true")],
+    )
+    unset = Task(
+        name="U",
+        params=[TaskParam(name="--vba", source=ParamSource.OPTION, kind=ParamKind.FLAG)],
+    )
+    tasks = [a, b, unset]
+
+    rows = {p.name: p for p in plan_service.batch_params(TestPlan(task_ids=[]), tasks)}
+    assert rows["--nofarm"].value == "true"  # 跟随任务默认
+    assert rows["--vba"].value == "false"  # 未设置 → 不勾选
+
+    # 不勾选即批量值为 false（显式共享），不是“留空”
+    plan = TestPlan(
+        task_ids=[a.id, b.id],
+        params=[TaskParam(name="--nofarm", source=ParamSource.OPTION, value="false")],
+    )
+    assert plan_service.task_run_params(plan, a)[0].value == "false"
+
+    # 移出批量值 → 各任务回到自身默认值
+    params, overrides = plan_service.remove_batch_param(
+        plan.params, plan.overrides, ("option", "--nofarm"), [a, b]
+    )
+    demoted = TestPlan(task_ids=[a.id, b.id], params=params, overrides=overrides)
+    assert plan_service.task_run_params(demoted, a)[0].value == "true"

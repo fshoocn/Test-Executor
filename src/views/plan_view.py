@@ -73,10 +73,11 @@ _COL_ACTION_WIDTH = 230
 
 
 def _plan_param_row(i, p: TaskParam, summary: str, cb):
-    """批量值参数的填值行：名称与形式只读，值计划内共享（留空沿用默认值）。
+    """批量值参数的填值行：名称与形式只读，值计划内共享。
 
-    ``summary`` 为任务默认值摘要。删除按钮把参数移出批量值：各任务
-    单独设置或使用默认值。
+    开关为两态（勾选=传递、不勾选=不传递）：移出批量值即可回到各任务
+    默认值，无需"留空"态。删除按钮把参数移出批量值：各任务单独设置或
+    使用默认值。``summary`` 为任务默认值摘要。
     """
     label = ft.Text(
         f"{p.name}（{_SOURCE_LABELS[p.source]}）",
@@ -86,10 +87,9 @@ def _plan_param_row(i, p: TaskParam, summary: str, cb):
     )
     if p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG:
         value_control = ft.Checkbox(
-            label="批量值（三态：留空 = 沿用默认取值）",
-            tristate=True,
-            value=None if p.value == "" else p.value.strip().lower() == "true",
-            tooltip=summary,
+            label="批量值：勾选时传递该选项",
+            value=p.value.strip().lower() == "true",
+            tooltip=f"{summary}（需要任务默认值时请移出批量值）",
             on_change=lambda e, i=i: cb["param_flag"](i, e),
         )
     elif p.choices:
@@ -1065,9 +1065,10 @@ def PlanView():
 
     def on_param_flag(index, e):
         params = list(draft.params)
-        checked = e.control.value  # 三态：True/False/None（None = 留空沿用默认取值）
-        value = "true" if checked is True else "false" if checked is False else ""
-        params[index] = replace(params[index], value=value)
+        # 两态：勾选 = 传递该选项，不勾选 = 不传递（需要默认值时移出批量值）
+        params[index] = replace(
+            params[index], value="true" if e.control.value else "false"
+        )
         set_draft(replace(draft, params=params))
 
     def on_task_failure(e):

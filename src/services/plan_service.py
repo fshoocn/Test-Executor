@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from models import Task, TaskParam, TestPlan
+from models import ParamKind, ParamSource, Task, TaskParam, TestPlan
 
 
 def plan_tasks(plan: TestPlan, all_tasks: list[Task]) -> list[Task]:
@@ -84,6 +84,17 @@ def default_summary(tasks: list[Task], key: tuple[str, str]) -> str:
     return "各任务默认值不一致：" + "、".join(parts)
 
 
+def _initial_batch_value(default: TaskParam) -> str:
+    """新加入批量值时该行的初始值。
+
+    开关在批量值中始终是显式两态（勾选/不勾选），未设置时取任务默认值
+    （缺省视为不勾选）；其它形式留空表示沿用各任务默认值。
+    """
+    if default.source == ParamSource.OPTION and default.kind == ParamKind.FLAG:
+        return "true" if default.value.strip().lower() == "true" else "false"
+    return ""
+
+
 def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
     """计划的批量值参数列表（用户选择的共享参数，含未填写值的行）。
 
@@ -93,17 +104,21 @@ def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
       默认值不一致的参数不自动加入，由各任务单独设置（单任务参数区默认
       填入各自默认值）；
     - 已移出批量值的参数以单任务覆盖记录（默认填入各任务默认值），
-      不会被自动重新加入。
+      不会被自动重新加入；
+    - 开关在批量值中始终为显式两态（移出批量值即回到任务默认值）。
     """
     defaults = task_defaults(tasks)
     demoted = {pid for values in plan.overrides.values() for pid in values}
     stored = {p.key: p.value for p in plan.params if p.name}
     rows = []
     for key, default in defaults.items():
-        if key in stored:
-            rows.append(replace(default, value=stored[key]))  # 形式跟随任务，值来自计划
-        elif param_id(default) not in demoted and is_shared_default(tasks, key):
-            rows.append(replace(default, value=""))
+        value = stored[key] if key in stored else ""
+        if not value:
+            value = _initial_batch_value(default)
+        if key in stored or (
+            param_id(default) not in demoted and is_shared_default(tasks, key)
+        ):
+            rows.append(replace(default, value=value))  # 形式跟随任务，值来自计划
     return rows
 
 
@@ -142,7 +157,7 @@ def add_batch_param(
         tid: {pid: v for pid, v in vals.items() if pid != param_id(template)}
         for tid, vals in overrides.items()
     }
-    return [*params, replace(template, value="")], new_overrides
+    return [*params, replace(template, value=_initial_batch_value(template))], new_overrides
 
 
 def task_run_params(plan: TestPlan, task: Task) -> list[TaskParam]:
