@@ -95,6 +95,20 @@ def available_options(discovered: list[PytestOption] | None = None) -> list[Pyte
     return list(merged.values())
 
 
+def grouped_options(
+    discovered: list[PytestOption] | None = None,
+) -> tuple[list[PytestOption], list[PytestOption]]:
+    """按来源分组：返回（脚本自定义选项, pytest 内置选项），供 UI 分开展示。
+
+    同名选项以脚本声明为准（与 :func:`available_options` 一致），内置
+    组中不再重复出现。
+    """
+    custom = list(discovered or [])
+    custom_names = {option.name for option in custom}
+    builtin = [option for option in builtin_options() if option.name not in custom_names]
+    return custom, builtin
+
+
 def resolve_param_value(
     value: str,
     now: datetime | None = None,

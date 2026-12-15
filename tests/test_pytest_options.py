@@ -6,6 +6,7 @@ from models import ParamKind
 from services.pytest_options import (
     available_options,
     expand_time_variables,
+    grouped_options,
     parse_help,
     resolve_param_value,
 )
@@ -58,6 +59,29 @@ def test_builtin_options_are_available_with_discovered_options():
     assert "-v" in names
     assert "--nofarm" in names
     assert "--car-model" in names
+
+
+def test_grouped_options_separates_custom_and_builtin():
+    """自定义与内置分组展示：互不混入，同名以脚本声明为准。"""
+    custom, builtin = grouped_options(parse_help(_HELP))
+
+    assert [o.name for o in custom] == ["--nofarm", "--project-name", "--car-model", "--mbf-dir"]
+    builtin_names = [o.name for o in builtin]
+    assert "--html" in builtin_names and "-v" in builtin_names
+    assert not any(name in builtin_names for name in ("--nofarm", "--car-model"))
+
+    # 同名选项：脚本声明占位，内置组不再重复
+    shadowing = parse_help("Custom options:\n  --tb=TB\n                        自定义 tb\n")
+    custom, builtin = grouped_options(shadowing)
+    assert [o.name for o in custom] == ["--tb"]
+    assert custom[0].help == "自定义 tb"
+    assert "--tb" not in [o.name for o in builtin]
+
+
+def test_grouped_options_without_discovery_is_builtin_only():
+    custom, builtin = grouped_options(None)
+    assert custom == []
+    assert "--html" in [o.name for o in builtin]
 
 
 def test_resolve_named_datetime_variables():

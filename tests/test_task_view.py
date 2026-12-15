@@ -1,0 +1,55 @@
+"""任务页执行参数选项添加行的测试：自定义与内置选项分开提供。"""
+
+from models import ParamKind, ParamSource, PytestOption, Task, TaskParam
+from views.task_view import _option_add_row
+
+
+def _row(draft, discovered, discovering=False):
+    return _option_add_row(
+        draft,
+        discovered,
+        discovering,
+        cb={"option_add": lambda e: None},
+    )
+
+
+def test_option_add_row_separates_custom_and_builtin():
+    draft = Task(name="t", params=[])
+    discovered = [PytestOption(name="--nofarm", kind=ParamKind.FLAG, help="使用非Farm环境")]
+    row = _row(draft, discovered)
+
+    labels = [c.label for c in row.controls]
+    assert labels == ["脚本自定义选项", "pytest 内置选项"]
+
+    custom_dd, builtin_dd = row.controls
+    assert [o.key for o in custom_dd.options] == ["--nofarm"]
+    assert "--nofarm" not in [o.key for o in builtin_dd.options]
+    assert "--html" in [o.key for o in builtin_dd.options]
+
+
+def test_option_add_row_hides_already_added_options():
+    draft = Task(
+        name="t",
+        params=[
+            TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG),
+            TaskParam(name="--html", source=ParamSource.OPTION, kind=ParamKind.VALUE),
+        ],
+    )
+    discovered = [PytestOption(name="--nofarm", kind=ParamKind.FLAG)]
+    custom_dd, builtin_dd = _row(draft, discovered).controls
+
+    assert custom_dd.options == []
+    assert "--html" not in [o.key for o in builtin_dd.options]
+
+
+def test_option_add_row_disables_custom_dropdown_without_options():
+    draft = Task(name="t", params=[])
+    custom_dd, _ = _row(draft, []).controls
+    assert custom_dd.disabled is True
+
+    custom_dd, _ = _row(draft, [], discovering=True).controls
+    assert custom_dd.disabled is True
+    assert "正在解析" in custom_dd.hint_text
+
+    custom_dd, _ = _row(draft, [PytestOption(name="--x")]).controls
+    assert custom_dd.disabled is False

@@ -144,29 +144,40 @@ def _param_row(i, p: TaskParam, cb):
 
 
 def _option_add_row(draft, discovered, discovering, cb):
-    """常用 pytest 内置选项与脚本自定义选项：选择后加入任务参数。"""
+    """脚本自定义选项与 pytest 内置选项分开提供：选择后加入任务参数。"""
     added = {p.name for p in draft.params if p.source == ParamSource.OPTION}
-    available = pytest_options.available_options(discovered)
-    options = [
-        ft.dropdown.Option(
-            key=o.name,
-            text=f"{o.name}  {o.help}".strip()[:80],
-        )
-        for o in available
-        if o.name not in added
-    ]
+    custom, builtin = pytest_options.grouped_options(discovered)
+
+    def _items(options):
+        return [
+            ft.dropdown.Option(
+                key=o.name,
+                text=f"{o.name}  {o.help}".strip()[:80],
+            )
+            for o in options
+            if o.name not in added
+        ]
+
     if discovering:
-        hint = "正在解析 pytest 自定义选项…"
-    elif not discovered:
-        hint = "可添加常用 pytest 选项；脚本暂无自定义选项"
+        custom_hint = "正在解析脚本自定义选项…"
+    elif not custom:
+        custom_hint = "脚本暂无自定义选项（conftest 未声明 pytest_addoption）"
     else:
-        hint = "可添加常用 pytest 选项或脚本自定义选项"
+        custom_hint = "来自脚本 conftest 的 pytest_addoption 声明"
     return ft.Row(
         [
             ft.Dropdown(
-                label="从 pytest 常用/自定义选项添加",
-                options=options,
-                hint_text=hint,
+                label="脚本自定义选项",
+                options=_items(custom),
+                hint_text=custom_hint,
+                disabled=discovering or not custom,
+                expand=True,
+                on_select=cb["option_add"],
+            ),
+            ft.Dropdown(
+                label="pytest 内置选项",
+                options=_items(builtin),
+                hint_text="pytest 原生/常用内置选项",
                 expand=True,
                 on_select=cb["option_add"],
             ),
