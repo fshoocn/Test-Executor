@@ -131,5 +131,23 @@ def test_default_template_renders():
     from services import notify_service
 
     out = render(DEFAULT_PLAN_TEMPLATE, notify_service.sample_context())
-    assert "冒烟测试" in out
-    assert "❌ 冒烟任务B：失败 2 条" in out
+    assert "测试计划结束" in out
+    assert "冒烟任务B" in out
+    assert "通过率" in out
+
+
+def test_start_and_task_default_templates_render():
+    """开始模板和任务模板必须包含计划、进度、统计和日志关键信息。"""
+    from models import DEFAULT_START_TEMPLATE, DEFAULT_TASK_TEMPLATE
+    from services import notify_service
+
+    start_out = render(DEFAULT_START_TEMPLATE, notify_service.sample_start_context())
+    assert "测试计划开始" in start_out
+    assert "计划名称：示例计划" in start_out
+    assert "任务数量：2" in start_out
+
+    task_out = render(DEFAULT_TASK_TEMPLATE, notify_service.sample_task_context())
+    assert "测试任务完成" in task_out
+    assert "执行进度：" in task_out
+    assert "用例统计：" in task_out
+    assert "失败用例（前5条）" in task_out

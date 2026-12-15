@@ -19,7 +19,9 @@ def _sample_run() -> PlanRun:
         tasks=[
             TaskResult(name="T1", status=RunStatus.PASSED, total=5, passed=5, failed=0, duration=10.0),
             TaskResult(name="T2", status=RunStatus.FAILED, total=4, passed=2, failed=2, duration=20.0,
-                       message="失败明细: c1(FAIL), c2(FAIL)"),
+                       message="失败明细: c1(FAIL), c2(FAIL)",
+                       log_file="D:\\SmokeTest\\data\\task_artifacts\\pytest_T2\\output.log",
+                       failed_case_names=["c1", "c2"]),
         ],
     )
 
@@ -37,6 +39,10 @@ def test_build_context_contains_result_time_and_fail_count():
     assert ctx["failed"] == 2  # 具体失败用例数量
     assert ctx["failed_tasks"] == 1
     assert ctx["task_count"] == 2
+    assert ctx["completed_tasks"] == 2
+    assert ctx["progress"] == "2/2"
+    assert ctx["pass_rate_text"] == "77.8%"  # 7 / 9
+    assert ctx["top_failed_case_names"] == ["T2 / c1", "T2 / c2"]
     assert ctx["tasks"][1]["name"] == "T2"
     assert ctx["tasks"][1]["failed"] == 2
 
@@ -62,6 +68,11 @@ def test_build_task_context_contains_task_level_result():
     assert ctx["passed"] == 2
     assert ctx["failed"] == 2
     assert ctx["message"] == "失败明细: c1(FAIL), c2(FAIL)"
+    assert ctx["completed_tasks"] == 2
+    assert ctx["progress"] == "2/2"
+    assert ctx["pass_rate_text"] == "50%"
+    assert ctx["first_failed_case_names"] == ["c1", "c2"]
+    assert ctx["log_file"].endswith("pytest_T2\\output.log")
 
 
 def test_build_start_context_contains_plan_start_fields():

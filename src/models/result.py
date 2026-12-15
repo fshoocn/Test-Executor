@@ -47,6 +47,8 @@ class ExecResult:
     message: str = ""
     report_path: str = ""  # 测试报告文件（多模块以；分隔）
     log_dir: str = ""  # 测试生成的日志文件夹
+    log_file: str = ""  # 测试日志文件（pytest 为 output.log）
+    failed_case_names: list[str] = field(default_factory=list)  # 失败用例名
 
 
 @dataclass
@@ -64,6 +66,8 @@ class TaskResult:
     message: str = ""
     report_path: str = ""  # 测试报告文件
     log_dir: str = ""  # 测试生成的日志文件夹
+    log_file: str = ""  # 测试日志文件
+    failed_case_names: list[str] = field(default_factory=list)  # 失败用例名
 
     def to_dict(self) -> dict:
         return {
@@ -76,6 +80,8 @@ class TaskResult:
             "message": self.message,
             "report_path": self.report_path,
             "log_dir": self.log_dir,
+            "log_file": self.log_file,
+            "failed_case_names": list(self.failed_case_names),
         }
 
     @classmethod
@@ -94,6 +100,8 @@ class TaskResult:
             message=data.get("message", ""),
             report_path=data.get("report_path", ""),
             log_dir=data.get("log_dir", ""),
+            log_file=data.get("log_file", ""),
+            failed_case_names=list(data.get("failed_case_names", [])),
         )
 
 

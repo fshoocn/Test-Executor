@@ -147,6 +147,7 @@ def test_result_counting_matches_reference_summary(monkeypatch):
     assert (res.passed, res.failed, res.total) == (1, 1, 2)  # 跳过不计总数
     assert not res.ok
     assert "c2(Failed)" in res.message and "跳过(未勾选) 1" in res.message
+    assert res.failed_case_names == ["c2"]
     # 勾选但无结果的 c9：只告警不算失败
     assert any("c9" in line for line in lines)
     assert (res.passed, res.failed) == (1, 1)

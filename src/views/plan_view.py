@@ -94,13 +94,28 @@ started_at：计划开始时间
 finished_at：计划结束时间
 duration：计划总耗时（秒）
 total / passed / failed：用例总数、通过数、失败数
+pass_rate：用例通过率（数字，如 80.0）
+pass_rate_text：用例通过率（文本，如 "80%"）
 passed_tasks / failed_tasks：通过任务数、失败任务数
-task_count：任务总数
+stopped_tasks / skipped_tasks：停止任务数、跳过任务数
+task_count / total_tasks：任务总数
+completed_tasks / remaining_tasks：已完成任务数、剩余任务数
+progress / progress_text：执行进度（如 "4/5"）
+progress_percent / progress_percent_text：执行进度百分比
+task_pass_rate / task_pass_rate_text：任务通过率
+failed_case_count：失败用例总数
+failed_case_names：失败用例名列表
+top_failed_case_names：前10条失败用例名（用于汇总模板）
+top_failed_case_details：前10条失败明细（含 task_name/name/display_name）
+failed_case_details：全部失败明细（含 task_name/name/display_name）
+log_file：运行日志文件路径
 tasks：任务列表，循环变量 t 可用
   t.name / t.status / t.status_text
   t.total / t.passed / t.failed
+  t.pass_rate / t.pass_rate_text
   t.duration / t.message
   t.report_path / t.log_dir
+  t.log_file / t.failed_case_names / t.first_failed_case_names
   下标写法：tasks[i].name / tasks[i].report_path / tasks[i].log_dir
 
 测试开始模板（测试开始前）可用变量：
@@ -112,6 +127,9 @@ started_at：测试开始时间
 finished_at：开始通知时为空
 duration：开始阶段为 0
 task_count：待执行任务数量
+total_tasks / completed_tasks / remaining_tasks
+progress / progress_text / progress_percent / progress_percent_text
+task_names：任务名称列表
 total / passed / failed：开始阶段均为 0
 tasks：待执行任务列表，循环变量 t 可用
   t.name / t.status / t.status_text
@@ -127,14 +145,26 @@ started_at：计划开始时间
 finished_at：任务通知时间
 duration：当前任务耗时（秒）
 total / passed / failed：当前任务用例统计
+pass_rate / pass_rate_text：当前任务用例通过率
+task_count / total_tasks：计划任务总数
+completed_tasks / remaining_tasks：已完成任务数、剩余任务数
+progress / progress_text：执行进度（如 "3/5"）
+progress_percent / progress_percent_text：执行进度百分比
+task_number：当前任务序号（从1开始）
 message：任务执行说明
-report_path / log_dir：任务报告和日志产物
+report_path / log_dir / log_file：任务报告、日志目录和日志文件
+run_log_file：计划运行日志文件
+failed_case_names：本任务全部失败用例名
+first_failed_case_names：本任务前5条失败用例名
+failed_case_count：本任务失败用例数量
 task：当前任务对象（含 name/status/status_text/total/passed/failed/duration/message/report_path/log_dir）
 tasks：仅包含当前任务的任务列表
 
 示例：
 汇总：{{ plan_name }} [{{ run_id }}]：{{ status_text }}，通过 {{ passed }} 条
+汇总失败名：{% for case in top_failed_case_details %}{{ case.task_name }}/{{ case.name }}{% endfor %}
 逐任务：任务 {{ task_name }} [{{ run_id }}]：{{ status_text }}，失败 {{ failed }} 条
+逐任务前5失败：{% for name in first_failed_case_names %}{{ loop.index }}. {{ name }}{% endfor %}
 固定循环：{% for i in [1, 2, 3] %}第 {{ i }} 项{% endfor %}
 失败任务：{% for t in tasks %}{% if t.failed > 0 %}{{ t.name }}失败{{ t.failed }}条{% endif %}{% endfor %}"""
 
@@ -1012,25 +1042,6 @@ def PlanView():
         else:
             names.discard(e.control.data)
         set_draft(replace(draft, notify_channels=sorted(names)))
-
-    def on_notify_mode_toggle(e):
-        mode = NotificationMode(e.control.data)
-        modes = list(draft.notify_modes)
-        if mode in modes:
-            modes.remove(mode)
-        else:
-            modes.append(mode)
-        order = (
-            NotificationMode.PLAN_START,
-            NotificationMode.TASK_END,
-            NotificationMode.PLAN_END,
-        )
-        set_draft(
-            replace(
-                draft,
-                notify_modes=[item for item in order if item in modes],
-            )
-        )
 
     def on_notify_mode_toggle(e):
         mode = NotificationMode(e.control.data)

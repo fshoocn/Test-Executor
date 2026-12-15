@@ -62,27 +62,35 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
     from services.canoe_parser import create_canoe_session, quit_canoe  # 延迟导入，避免非 CANoe 任务也加载 COM
 
     cfg = task.script_path
-    slog = _session_logger(task, plan_log)
+    slog, log_file = _session_logger(task, plan_log)
     slog(f"==== CANoe 任务开始：{task.name} ====")
     slog(f"配置文件: {cfg}")
     if not os.path.isfile(cfg):
-        return ExecResult(ok=False, message=f"配置文件不存在: {cfg}")
+        return ExecResult(ok=False, message=f"配置文件不存在: {cfg}", log_dir=_canoe_log_dir(task), log_file=log_file)
 
     plan = _plan_from_keys(task.case_keys, slog)
     if not plan:
-        return ExecResult(ok=False, message="勾选用例为空或无法从用例 key 解析出测试模块")
+        return ExecResult(
+            ok=False,
+            message="勾选用例为空或无法从用例 key 解析出测试模块",
+            log_dir=_canoe_log_dir(task),
+            log_file=log_file,
+        )
 
     log_dir = _canoe_log_dir(task)
     started = time.time()
     passed = failed = total = 0
     report_paths: list[str] = []
     fail_details: list[str] = []
+    failed_case_names: list[str] = []
     app = None
     try:
         if not _ensure_canoe_idle(slog):
             return ExecResult(
                 ok=False,
                 message="检测到 CANoe 正在运行：默认不关闭/不修改用户的 CANoe 会话，已中止任务。请先关闭 CANoe 后重试。",
+                log_dir=log_dir,
+                log_file=log_file,
             )
         app = create_canoe_session(log_dir)
         timeout_s = task.effective_timeout_s
@@ -107,6 +115,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
                 report_paths.append(res.report_path)
             if res.failed:
                 fail_details.append(res.message)
+            failed_case_names.extend(res.failed_case_names)
         ok = failed == 0 and passed > 0 and not abort_reason
         message = f"通过 {passed} / 失败 {failed} / 参与用例 {total}"
         if fail_details:
@@ -119,6 +128,8 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             message=message,
             report_path="；".join(dict.fromkeys(report_paths)),
             log_dir=log_dir,
+            log_file=log_file,
+            failed_case_names=list(dict.fromkeys(failed_case_names)),
         )
     except Exception as ex:
         logger.exception("CANoe 任务执行异常")
@@ -129,6 +140,8 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             message=message,
             report_path="；".join(dict.fromkeys(report_paths)),
             log_dir=log_dir,
+            log_file=log_file,
+            failed_case_names=list(dict.fromkeys(failed_case_names)),
         )
     finally:
         # app 只可能是本程序打开的实例（有用户 CANoe 在运行时已提前中止），
@@ -191,6 +204,7 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
 
     passed = failed = skipped = 0
     fail_names: list[str] = []
+    failed_case_names: list[str] = []
     for tc_name, tc_info in tc_dict.items():
         verdict = tc_info.get("verdict", NOT_AVAILABLE)
         if verdict == NOT_AVAILABLE:
@@ -201,6 +215,7 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
         else:
             failed += 1
             fail_names.append(f"{tc_name}({tc_info.get('verdict_name', 'Unknown')})")
+            failed_case_names.append(tc_name)
 
     missing = [n for n in case_names if n not in tc_dict]
     if missing:
@@ -233,6 +248,7 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
         total=passed + failed,
         message=message,
         report_path=report_path,
+        failed_case_names=list(dict.fromkeys(failed_case_names)),
     )
 
 
@@ -310,7 +326,7 @@ def _safe_call(fn, *args, slog: Log | None = None) -> bool:
 # ---------------- 日志 ----------------
 
 
-def _session_logger(task, plan_log: Log) -> Log:
+def _session_logger(task, plan_log: Log) -> tuple[Log, str]:
     """任务级 [CANOE] 日志：落到任务日志 + py_canoe 自身日志目录文件（统一由 app_log.task_log 写入）。"""
     log_dir = _canoe_log_dir(task)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -321,7 +337,7 @@ def _session_logger(task, plan_log: Log) -> Log:
         log(f"{LOG_TAG} {line}")
 
     tagged(f"py_canoe 日志目录: {log_dir}")
-    return tagged
+    return tagged, str(session_file)
 
 
 def _canoe_log_dir(task) -> str:

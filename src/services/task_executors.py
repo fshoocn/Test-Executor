@@ -167,7 +167,7 @@ class PytestExecutor:
             cmd, folder, env, output_path, log, timeout_s
         )
 
-        total, passed, failed, skipped = self._parse_junit(xml_path)
+        total, passed, failed, skipped, failed_case_names = self._parse_junit(xml_path)
         if stop_reason:
             log(f"[PYTEST] !! {stop_reason}")
             return ExecResult(
@@ -178,6 +178,8 @@ class PytestExecutor:
                 message=stop_reason,
                 report_path=str(xml_path),
                 log_dir=str(art_dir),
+                log_file=str(output_path),
+                failed_case_names=failed_case_names,
             )
         ok = returncode == 0 and passed > 0  # 与 CANoe 口径一致：无失败且至少 1 条实际通过
         message = ""
@@ -198,6 +200,8 @@ class PytestExecutor:
             message=message,
             report_path=str(xml_path),
             log_dir=str(art_dir),
+            log_file=str(output_path),
+            failed_case_names=failed_case_names,
         )
 
     def _run_child(self, cmd, folder, env, output_path, log, timeout_s):
@@ -329,8 +333,8 @@ class PytestExecutor:
         walk(script.cases, [])
         return mapping
 
-    def _parse_junit(self, xml_path: Path) -> tuple[int, int, int, int]:
-        """解析 JUnit XML，返回（总数, 通过数, 失败数, 跳过数）。
+    def _parse_junit(self, xml_path: Path) -> tuple[int, int, int, int, list[str]]:
+        """解析 JUnit XML，返回（总数, 通过数, 失败数, 跳过数, 失败用例名）。
 
         失败 = failures + errors（setup 错误也计入）；跳过不计入通过。
         """
@@ -341,10 +345,23 @@ class PytestExecutor:
             total = int(suite.get("tests", 0))
             failed = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
             skipped = int(suite.get("skipped", 0))
-            return total, total - failed - skipped, failed, skipped
+            failed_case_names: list[str] = []
+            root = ET.parse(xml_path).getroot()
+            for testcase in root.iter("testcase"):
+                if testcase.find("failure") is None and testcase.find("error") is None:
+                    continue
+                classname = (testcase.get("classname") or "").strip()
+                name = (testcase.get("name") or "").strip()
+                display_name = f"{classname}::{name}" if classname and name else (name or classname)
+                if display_name:
+                    failed_case_names.append(display_name)
+            if total == 0:
+                total = sum(1 for _ in root.iter("testcase"))
+            passed = max(0, total - failed - skipped)
+            return total, passed, failed, skipped, failed_case_names
         except (ET.ParseError, OSError, ValueError):
             logger.exception("解析 JUnit 报告失败，用例统计记为 0：%s", xml_path)
-            return 0, 0, 0, 0
+            return 0, 0, 0, 0, []
 
 
 class CanoeExecutor:

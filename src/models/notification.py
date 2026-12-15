@@ -8,31 +8,58 @@ from dataclasses import dataclass
 CHANNEL_FEISHU_WEBHOOK = "feishu_webhook"
 
 DEFAULT_START_TEMPLATE = """\
-【测试计划开始】{{ plan_name }}
-执行ID：{{ run_id }}
-开始时间：{{ started_at }}
+【测试计划开始】
+计划名称：{{ plan_name }}
+计划ID：{{ run_id }}
+计划开始时间：{{ started_at }}
 任务数量：{{ task_count }}
-{% if task_count > 0 %}执行任务：{% for t in tasks %}{{ t.name }}{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}"""
+执行进度：0/{{ task_count }}
+任务清单：
+{% for t in tasks %}{{ loop.index }}. {{ t.name }}
+{% empty %}（无任务）{% endfor %}"""
 
-# 测试计划汇总通知默认模板：演示 {{}} 插值、{% if %} 判断、{% for %} 循环
+# 测试计划汇总通知默认模板：清晰展示任务与用例统计及失败用例明细。
 DEFAULT_PLAN_TEMPLATE = """\
-【冒烟测试】{{ status_text }}｜{{ plan_name }}
-测试时间：{{ started_at }}（耗时 {{ duration }} 秒）
-用例统计：通过 {{ passed }} / 失败 {{ failed }} / 共 {{ total }}
-{% if failed > 0 %}
-{% for t in tasks %}{% if t.failed > 0 %}
-❌ {{ t.name }}：失败 {{ t.failed }} 条，{{ t.message }}
-{% endif %}{% endfor %}
-{% else %}
-全部任务执行正常。
-{% endif %}"""
+【测试计划结束】
+计划名称：{{ plan_name }}
+计划ID：{{ run_id }}
+开始时间：{{ started_at }}
+结束时间：{{ finished_at }}
+总耗时：{{ duration }} 秒
+执行进度：{{ completed_tasks }}/{{ task_count }}
+
+任务统计：
+成功：{{ passed_tasks }} 失败：{{ failed_tasks }} 停止：{{ stopped_tasks }} 跳过：{{ skipped_tasks }} 总数：{{ task_count }}
+
+用例统计：
+通过：{{ passed }} 失败：{{ failed }} 总数：{{ total }} 通过率：{{ pass_rate_text }}
+
+失败用例（前10条）：
+{% for case in top_failed_case_details %}{{ loop.index }}. {{ case.task_name }} / {{ case.name }}
+{% empty %}无失败用例{% endfor %}
+
+任务明细：
+{% for t in tasks %}{{ loop.index }}. {{ t.name }} | {{ t.status_text }} | 用例通过/失败/总数 {{ t.passed }}/{{ t.failed }}/{{ t.total }} | 通过率 {{ t.pass_rate_text }}
+{% endfor %}
+运行日志：{{ log_file | default('-') }}"""
 
 DEFAULT_TASK_TEMPLATE = """\
-【测试任务】{{ status_text }}｜{{ task_name }}
-所属计划：{{ plan_name }}
+【测试任务完成】
+计划名称：{{ plan_name }}
+计划ID：{{ run_id }}
+执行进度：{{ completed_tasks }}/{{ task_count }}
+当前任务：{{ task_name }}
+任务结果：{{ status_text }}
+用例统计：通过 {{ passed }} 失败 {{ failed }} 总数 {{ total }} 通过率 {{ pass_rate_text }}
 任务耗时：{{ duration }} 秒
-用例统计：通过 {{ passed }} / 失败 {{ failed }} / 共 {{ total }}
-{% if message %}任务说明：{{ message }}{% endif %}"""
+
+失败用例（前5条）：
+{% for case_name in first_failed_case_names %}{{ loop.index }}. {{ case_name }}
+{% empty %}无失败用例{% endfor %}
+
+测试报告：{{ report_path | default('-') }}
+任务日志：{{ log_file | default('-') }}
+任务说明：{{ message | default('-') }}"""
 
 @dataclass
 class NotificationChannel:

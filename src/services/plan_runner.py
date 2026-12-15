@@ -158,6 +158,8 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
         result.message = res.message
         result.report_path = res.report_path
         result.log_dir = res.log_dir
+        result.log_file = res.log_file
+        result.failed_case_names = list(res.failed_case_names)
         if res.ok:
             result.status = RunStatus.PASSED
         elif run_control.is_cancelled():

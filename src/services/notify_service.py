@@ -16,6 +16,16 @@
     passed_tasks      通过任务数
     failed_tasks      失败任务数
     task_count        任务总数
+    completed_tasks   已完成任务数
+    remaining_tasks   剩余任务数
+    progress          执行进度（已完成/任务总数）
+    progress_percent  执行进度百分比
+    pass_rate         用例通过率（数字）
+    pass_rate_text    用例通过率（文本）
+    failed_case_names 失败用例名列表（汇总为前10条）
+    first_failed_case_names 当前任务前5条失败用例名
+    top_failed_case_details 汇总前10条失败明细（含 task_name/name）
+    log_file          当前任务或计划运行日志文件路径
     tasks             任务列表，每项含 name/status/status_text/passed/failed/
                       total/duration/message，可 {% for t in tasks %} 遍历
 
@@ -57,7 +67,18 @@ STATUS_TEXT = {
 }
 
 
+def _pass_rate(passed: int, total: int) -> tuple[float, str]:
+    if total <= 0:
+        return 0.0, "0%"
+    rate = round(passed / total * 100, 1)
+    if rate.is_integer():
+        return rate, f"{int(rate)}%"
+    return rate, f"{rate}%"
+
+
 def _task_context(t: TaskResult) -> dict:
+    pass_rate, pass_rate_text = _pass_rate(t.passed, t.total)
+    failed_case_names = list(dict.fromkeys(t.failed_case_names))
     return {
         "name": t.name,
         "status": t.status.value,
@@ -65,10 +86,16 @@ def _task_context(t: TaskResult) -> dict:
         "total": t.total,
         "passed": t.passed,
         "failed": t.failed,
+        "pass_rate": pass_rate,
+        "pass_rate_text": pass_rate_text,
         "duration": t.duration,
         "message": t.message,
         "report_path": t.report_path,
         "log_dir": t.log_dir,
+        "log_file": t.log_file,
+        "failed_case_names": failed_case_names,
+        "first_failed_case_names": failed_case_names[:5],
+        "failed_case_count": len(failed_case_names),
     }
 
 
@@ -78,6 +105,37 @@ def build_context(run: PlanRun) -> dict:
     total = sum(t.total for t in run.tasks)
     passed = sum(t.passed for t in run.tasks)
     failed = sum(t.failed for t in run.tasks)
+    passed_tasks = sum(1 for t in run.tasks if t.status == RunStatus.PASSED)
+    failed_tasks = sum(1 for t in run.tasks if t.status == RunStatus.FAILED)
+    stopped_tasks = sum(1 for t in run.tasks if t.status == RunStatus.STOPPED)
+    skipped_tasks = sum(1 for t in run.tasks if t.status == RunStatus.SKIPPED)
+    task_count = len(run.tasks)
+    completed_tasks = sum(
+        1
+        for t in run.tasks
+        if t.status
+        in (RunStatus.PASSED, RunStatus.FAILED, RunStatus.STOPPED, RunStatus.SKIPPED)
+    )
+    pass_rate, pass_rate_text = _pass_rate(passed, total)
+    task_pass_rate, task_pass_rate_text = _pass_rate(passed_tasks, task_count)
+    progress_percent = round(completed_tasks / task_count * 100, 1) if task_count else 0.0
+    progress_percent_text = (
+        f"{int(progress_percent)}%" if progress_percent.is_integer() else f"{progress_percent}%"
+    )
+    failed_details: list[dict[str, str]] = []
+    failed_case_names: list[str] = []
+    for task in run.tasks:
+        for name in task.failed_case_names:
+            display_name = f"{task.name} / {name}"
+            if display_name not in failed_case_names:
+                failed_case_names.append(display_name)
+                failed_details.append(
+                    {
+                        "task_name": task.name,
+                        "name": name,
+                        "display_name": display_name,
+                    }
+                )
     return {
         "notify_type": "summary",
         "run_id": run.run_id,
@@ -92,9 +150,28 @@ def build_context(run: PlanRun) -> dict:
         "total": total,
         "passed": passed,
         "failed": failed,
-        "passed_tasks": sum(1 for t in run.tasks if t.status == RunStatus.PASSED),
-        "failed_tasks": sum(1 for t in run.tasks if t.status == RunStatus.FAILED),
-        "task_count": len(run.tasks),
+        "passed_tasks": passed_tasks,
+        "failed_tasks": failed_tasks,
+        "stopped_tasks": stopped_tasks,
+        "skipped_tasks": skipped_tasks,
+        "task_count": task_count,
+        "total_tasks": task_count,
+        "completed_tasks": completed_tasks,
+        "remaining_tasks": max(0, task_count - completed_tasks),
+        "progress": f"{completed_tasks}/{task_count}",
+        "progress_percent": progress_percent,
+        "progress_percent_text": progress_percent_text,
+        "progress_text": f"{completed_tasks}/{task_count}",
+        "pass_rate": pass_rate,
+        "pass_rate_text": pass_rate_text,
+        "task_pass_rate": task_pass_rate,
+        "task_pass_rate_text": task_pass_rate_text,
+        "failed_case_names": [detail["name"] for detail in failed_details[:10]],
+        "failed_case_details": failed_details,
+        "top_failed_case_names": [detail["display_name"] for detail in failed_details[:10]],
+        "top_failed_case_details": failed_details[:10],
+        "failed_case_count": len(failed_details),
+        "log_file": run.log_file,
         "tasks": tasks,
     }
 
@@ -102,6 +179,8 @@ def build_context(run: PlanRun) -> dict:
 def build_start_context(run: PlanRun) -> dict:
     """把计划开始时的运行记录转成测试开始通知模板变量表。"""
     tasks = [_task_context(t) for t in run.tasks]
+    task_count = len(run.tasks)
+    task_names = [task.name for task in run.tasks]
     return {
         "notify_type": "start",
         "run_id": run.run_id,
@@ -116,7 +195,15 @@ def build_start_context(run: PlanRun) -> dict:
         "failed": 0,
         "passed_tasks": 0,
         "failed_tasks": 0,
-        "task_count": len(run.tasks),
+        "task_count": task_count,
+        "total_tasks": task_count,
+        "completed_tasks": 0,
+        "remaining_tasks": task_count,
+        "progress": f"0/{task_count}",
+        "progress_percent": 0.0,
+        "progress_percent_text": "0%",
+        "progress_text": f"0/{task_count}",
+        "task_names": task_names,
         "tasks": tasks,
     }
 
@@ -124,6 +211,22 @@ def build_start_context(run: PlanRun) -> dict:
 def build_task_context(run: PlanRun, task: TaskResult) -> dict:
     """把单个任务结果转成逐任务通知模板变量表。"""
     task_data = _task_context(task)
+    pass_rate, pass_rate_text = _pass_rate(task.passed, task.total)
+    task_count = len(run.tasks)
+    terminal_statuses = (
+        RunStatus.PASSED,
+        RunStatus.FAILED,
+        RunStatus.STOPPED,
+        RunStatus.SKIPPED,
+    )
+    completed_tasks = sum(1 for item in run.tasks if item.status in terminal_statuses)
+    progress_percent = round(completed_tasks / task_count * 100, 1) if task_count else 0.0
+    progress_percent_text = (
+        f"{int(progress_percent)}%"
+        if progress_percent.is_integer()
+        else f"{progress_percent}%"
+    )
+    failed_case_names = list(dict.fromkeys(task.failed_case_names))
     return {
         "notify_type": "task",
         "run_id": run.run_id,
@@ -138,14 +241,39 @@ def build_task_context(run: PlanRun, task: TaskResult) -> dict:
         "total": task.total,
         "passed": task.passed,
         "failed": task.failed,
+        "pass_rate": pass_rate,
+        "pass_rate_text": pass_rate_text,
+        "task_pass_rate": pass_rate,
+        "task_pass_rate_text": pass_rate_text,
+        "task_total": task.total,
+        "task_number": next(
+            (
+                index
+                for index, item in enumerate(run.tasks, start=1)
+                if item is task or item.name == task.name
+            ),
+            completed_tasks,
+        ),
+        "task_count": task_count,
+        "total_tasks": task_count,
+        "completed_tasks": completed_tasks,
+        "remaining_tasks": max(0, task_count - completed_tasks),
+        "progress": f"{completed_tasks}/{task_count}",
+        "progress_percent": progress_percent,
+        "progress_percent_text": progress_percent_text,
+        "progress_text": f"{completed_tasks}/{task_count}",
         "passed_tasks": 1 if task.status == RunStatus.PASSED else 0,
         "failed_tasks": 1 if task.status == RunStatus.FAILED else 0,
-        "task_count": 1,
         "tasks": [task_data],
         "task": task_data,
         "message": task.message,
         "report_path": task.report_path,
         "log_dir": task.log_dir,
+        "log_file": task.log_file,
+        "run_log_file": run.log_file,
+        "failed_case_names": failed_case_names,
+        "first_failed_case_names": failed_case_names[:5],
+        "failed_case_count": len(failed_case_names),
     }
 
 
@@ -171,6 +299,7 @@ def sample_context() -> dict:
                 name="冒烟任务B", status=RunStatus.FAILED,
                 total=8, passed=6, failed=2, duration=95.5,
                 message="通过 6 / 失败 2 / 参与用例 8；失败明细: case_login(Verdict FAIL)",
+                failed_case_names=["case_login", "case_payment"],
             ),
         ],
     )
@@ -197,6 +326,7 @@ def sample_task_context() -> dict:
     """逐任务模板的示例变量表。"""
     sample = sample_context()
     task = sample["tasks"][1]
+    failed_case_names = ["case_login", "case_payment"]
     return {
         "notify_type": "task",
         "run_id": sample["run_id"],
@@ -211,12 +341,31 @@ def sample_task_context() -> dict:
         "total": task["total"],
         "passed": task["passed"],
         "failed": task["failed"],
+        "pass_rate": 75.0,
+        "pass_rate_text": "75%",
+        "task_pass_rate": 75.0,
+        "task_pass_rate_text": "75%",
+        "task_number": 2,
+        "completed_tasks": 2,
+        "remaining_tasks": 0,
+        "total_tasks": 2,
+        "task_count": 2,
+        "progress": "2/2",
+        "progress_text": "2/2",
+        "progress_percent": 100.0,
+        "progress_percent_text": "100%",
         "passed_tasks": 0,
         "failed_tasks": 1,
-        "task_count": 1,
         "tasks": [task],
         "task": task,
         "message": task["message"],
+        "report_path": "D:\\SmokeTest\\Reports\\冒烟任务B.html",
+        "log_dir": "D:\\SmokeTest\\data\\task_artifacts\\pytest_冒烟任务B",
+        "log_file": "D:\\SmokeTest\\data\\task_artifacts\\pytest_冒烟任务B\\output.log",
+        "run_log_file": sample["log_file"] if sample.get("log_file") else "",
+        "failed_case_names": failed_case_names,
+        "first_failed_case_names": failed_case_names,
+        "failed_case_count": len(failed_case_names),
     }
 
 
