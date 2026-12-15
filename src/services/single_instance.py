@@ -24,6 +24,7 @@ APP_NAME = "TestExecutor"
 
 _held = False
 _lock_handle = None  # 锁文件句柄（保持存活，锁随进程退出释放）
+_mutex_handle = None  # 命名互斥量句柄（必须保持存活，否则互斥量被释放）
 _backend = ""
 
 
@@ -48,7 +49,7 @@ def acquire(app_name: str = APP_NAME) -> None:
 
 def _acquire_win32_mutex(app_name: str) -> bool:
     """Windows 命名互斥量；pywin32 不可用/不完整时返回 False（改用锁文件）。"""
-    global _backend
+    global _backend, _mutex_handle
     try:
         import win32api
         import win32event
@@ -58,9 +59,10 @@ def _acquire_win32_mutex(app_name: str) -> bool:
         return False
 
     already_exists = getattr(winerror, "ERROR_ALREADY_EXISTS", 183)
-    win32event.CreateMutex(None, False, f"{app_name}_SingleInstance")
+    handle = win32event.CreateMutex(None, False, f"{app_name}_SingleInstance")
     if win32api.GetLastError() == already_exists:
         raise RuntimeError(_conflict_message(app_name))
+    _mutex_handle = handle  # 保持句柄存活，否则互斥量随句柄回收被释放
     _backend = "win32-mutex"
     return True
 

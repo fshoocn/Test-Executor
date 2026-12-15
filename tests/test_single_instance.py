@@ -62,6 +62,33 @@ def test_broken_lock_never_blocks_startup(monkeypatch):
     assert single_instance._held is True
 
 
+def test_win32_mutex_handle_is_retained(monkeypatch):
+    """命名互斥量句柄必须保存在模块级变量中，否则被 GC 回收后互斥量随之释放。"""
+    import sys
+    import types
+
+    created = []
+
+    class FakeHandle:
+        pass
+
+    win32api = types.ModuleType("win32api")
+    win32api.GetLastError = lambda: 0
+    win32event = types.ModuleType("win32event")
+    win32event.CreateMutex = lambda *args: created.append(FakeHandle()) or created[-1]
+    winerror = types.ModuleType("winerror")
+    winerror.ERROR_ALREADY_EXISTS = 183
+
+    monkeypatch.setitem(sys.modules, "win32api", win32api)
+    monkeypatch.setitem(sys.modules, "win32event", win32event)
+    monkeypatch.setitem(sys.modules, "winerror", winerror)
+    monkeypatch.setattr(single_instance, "_mutex_handle", None)
+
+    assert single_instance._acquire_win32_mutex("App") is True
+    assert single_instance._mutex_handle is created[0]
+    assert single_instance._backend == "win32-mutex"
+
+
 def test_lockfile_backend_rejects_second_holder(tmp_path, monkeypatch):
     """锁文件后端真实互斥：第二个持有者被拒绝（进程退出自动释放，无陈旧锁）。"""
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)

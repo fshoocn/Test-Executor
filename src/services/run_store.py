@@ -14,6 +14,7 @@ from pathlib import Path
 
 from models import PlanRun, RunStatus
 from services import app_log, paths
+from services.atomic_io import write_json_atomic
 
 logger = app_log.get_logger(__name__)
 
@@ -41,14 +42,25 @@ def _ensure_loaded() -> None:
         except (json.JSONDecodeError, OSError, KeyError, TypeError, ValueError):
             logger.exception("运行记录存档损坏，已忽略历史记录：%s", STORE_FILE)
             _runs.clear()
+        _recover_interrupted_runs()
+
+
+def _recover_interrupted_runs() -> None:
+    """上次进程异常退出时遗留的非终态记录修正为失败，避免永久卡在“执行中”。"""
+    changed = False
+    for run in _runs:
+        if run.status in (RunStatus.PENDING, RunStatus.RUNNING):
+            run.status = RunStatus.FAILED
+            if not run.finished_at:
+                run.finished_at = datetime.now().isoformat(timespec="seconds")
+            run.logs.append("!! 上次运行异常中断（进程退出），已标记为失败")
+            changed = True
+    if changed:
+        _save()
 
 
 def _save() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    STORE_FILE.write_text(
-        json.dumps([r.to_dict() for r in _runs[-_MAX_HISTORY:]], ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    write_json_atomic(STORE_FILE, [r.to_dict() for r in _runs[-_MAX_HISTORY:]])
 
 
 _notify_timer: threading.Timer | None = None
@@ -82,6 +94,13 @@ def subscribe(callback) -> None:
     with _lock:
         if callback not in _listeners:
             _listeners.append(callback)
+
+
+def unsubscribe(callback) -> None:
+    """取消订阅运行状态变化。"""
+    with _lock:
+        if callback in _listeners:
+            _listeners.remove(callback)
 
 
 def get_runs() -> list[PlanRun]:

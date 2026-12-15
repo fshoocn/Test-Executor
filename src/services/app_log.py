@@ -18,15 +18,15 @@ Sink = Callable[[str], None]
 
 
 def setup() -> None:
-    """为 services 包配置文件日志（重复调用只生效一次）。"""
-    logger = logging.getLogger("services")
-    if any(isinstance(h, RotatingFileHandler) for h in logger.handlers):
+    """为应用日志（services/views 等）配置文件日志（重复调用只生效一次）。"""
+    root = logging.getLogger()
+    if any(isinstance(h, RotatingFileHandler) for h in root.handlers):
         return
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(LOG_FILE, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
     handler.setFormatter(logging.Formatter(_FORMAT))
-    logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
 
 
 def get_logger(name: str) -> logging.Logger:

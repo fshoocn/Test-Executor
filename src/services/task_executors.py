@@ -73,11 +73,16 @@ class PytestExecutor:
     kind = "pytest"
 
     def supports(self, task: Task) -> bool:
-        return Path(task.script_path or "").suffix.lower() != ".cfg"
+        path = (task.script_path or "").strip()
+        return bool(path) and Path(path).suffix.lower() != ".cfg"
 
     def run(self, task, params, log) -> ExecResult:
-        folder = Path(task.script_path or "")
+        raw_path = (task.script_path or "").strip()
         log(f"[PYTEST] ==== pytest 任务开始：{task.name} ====")
+        if not raw_path:
+            log("[PYTEST] !! 任务未关联脚本路径")
+            return ExecResult(ok=False, message="任务未关联脚本路径")
+        folder = Path(raw_path)
         if not folder.is_dir():
             log(f"[PYTEST] !! 脚本文件夹不存在：{folder}")
             return ExecResult(ok=False, message=f"脚本文件夹不存在：{folder}")
@@ -361,14 +366,14 @@ class PytestExecutor:
         失败 = failures + errors（setup 错误也计入）；跳过不计入通过。
         """
         try:
-            suite = ET.parse(xml_path).getroot()
+            root = ET.parse(xml_path).getroot()
+            suite = root
             if suite.tag == "testsuites" and len(suite):
                 suite = suite[0]
             total = int(suite.get("tests", 0))
             failed = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
             skipped = int(suite.get("skipped", 0))
             failed_case_names: list[str] = []
-            root = ET.parse(xml_path).getroot()
             for testcase in root.iter("testcase"):
                 if testcase.find("failure") is None and testcase.find("error") is None:
                     continue
@@ -392,7 +397,8 @@ class CanoeExecutor:
     kind = "canoe"
 
     def supports(self, task: Task) -> bool:
-        return Path(task.script_path or "").suffix.lower() == ".cfg"
+        path = (task.script_path or "").strip()
+        return bool(path) and Path(path).suffix.lower() == ".cfg"
 
     def run(self, task, params, log) -> ExecResult:
         from services import canoe_runner

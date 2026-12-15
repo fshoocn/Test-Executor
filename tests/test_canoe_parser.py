@@ -350,7 +350,6 @@ def test_parse_ignores_attach_probe_when_no_canoe_running(monkeypatch):
 def test_parse_refuses_to_hijack_running_canoe_with_other_project(monkeypatch):
     """用户 CANoe 正使用其它工程时：不 Open 抢占（会替换用户工程）、不退出其
     会话（中止解析且保持原状），只断开 COM 并报错。"""
-    from services import canoe_parser
 
     get_app = _install_fake_py_canoe(
         monkeypatch,
@@ -439,6 +438,31 @@ def test_detach_canoe_never_quits():
 
     canoe_parser.detach_canoe(AttachedCANoe())
     assert calls == ["close"]
+
+
+def test_canoe_process_running_uses_module_file_name(monkeypatch):
+    """进程探测必须用 GetModuleFileNameEx 取可执行文件名（GetModuleBaseName 在 pywin32 中不存在）。"""
+    import sys
+    import types
+
+    monkeypatch.undo()  # 撤销 autouse 桩，测试真实实现
+
+    class FakeHandle:
+        pass
+
+    win32api = types.ModuleType("win32api")
+    win32api.OpenProcess = lambda access, inherit, pid: FakeHandle()
+    win32api.CloseHandle = lambda handle: None
+    win32process = types.ModuleType("win32process")
+    win32process.EnumProcesses = lambda: [1, 2]
+    win32process.GetModuleFileNameEx = lambda handle, index: (
+        r"C:\Program Files\Vector CANoe 17\Exec64\CANoe64.exe"
+    )
+
+    monkeypatch.setitem(sys.modules, "win32api", win32api)
+    monkeypatch.setitem(sys.modules, "win32process", win32process)
+
+    assert canoe_parser._canoe_process_running() is True
 
 
 def test_quit_canoe_waits_until_process_gone(monkeypatch):

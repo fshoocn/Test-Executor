@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from services import app_log, paths
+from services.atomic_io import write_json_atomic
 
 logger = app_log.get_logger(__name__)
 SETTINGS_FILE = paths.DATA_DIR / "settings.json"
@@ -33,16 +34,22 @@ def get_configured() -> str:
     return str(data.get("python_path", "") or "")
 
 
+def _read_settings() -> dict:
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def set_configured(path: str) -> None:
     """保存 Python 解释器路径；空串表示清除设置（恢复自动解析）。"""
     path = (path or "").strip()
     if path and not Path(path).is_file():
         raise ValueError(f"找不到 Python 解释器文件：{path}")
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(
-        json.dumps({"python_path": path}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    settings = _read_settings()
+    settings["python_path"] = path
+    write_json_atomic(SETTINGS_FILE, settings)
 
 
 def pytest_python() -> str:

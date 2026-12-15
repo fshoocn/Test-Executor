@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import ast
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 __all__ = ["TemplateError", "render"]
 
@@ -196,10 +197,14 @@ def _parse_for(tokens: list[tuple[str, str]], pos: int) -> tuple[_For, int]:
     node = _For(m.group(1), m.group(2).strip())
     body, pos = _parse_until(tokens, pos + 1, stop={"empty", "endfor"})
     node.body = body
+    if pos >= len(tokens):
+        raise TemplateError("缺少 {% endfor %}")
     stop_parts = tokens[pos][1].split(None, 1)
     if stop_parts and stop_parts[0] == "empty":
         empty, pos = _parse_until(tokens, pos + 1, stop={"endfor"})
         node.empty = empty
+        if pos >= len(tokens):
+            raise TemplateError("缺少 {% endfor %}")
     return node, pos + 1  # 消费 endfor
 
 
@@ -358,7 +363,7 @@ def _eval_node(node: ast.AST, ctx: dict, undefined: Callable[[str], None]) -> An
             raise TemplateError(f"运算失败: {left!r} {type(node.op).__name__} {right!r}（{ex}）") from ex
     if isinstance(node, ast.Compare):
         left = _eval_node(node.left, ctx, undefined)
-        for op, comparator in zip(node.ops, node.comparators):
+        for op, comparator in zip(node.ops, node.comparators, strict=True):
             right = _eval_node(comparator, ctx, undefined)
             fn = _CMP_OPS.get(type(op))
             if fn is None:
@@ -380,7 +385,7 @@ def _eval_node(node: ast.AST, ctx: dict, undefined: Callable[[str], None]) -> An
     if isinstance(node, ast.Dict):
         return {
             _eval_node(k, ctx, undefined): _eval_node(v, ctx, undefined)
-            for k, v in zip(node.keys, node.values)
+            for k, v in zip(node.keys, node.values, strict=True)
         }
     raise TemplateError(f"表达式中不允许的语法: {type(node).__name__}")
 

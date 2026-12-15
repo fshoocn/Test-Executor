@@ -294,12 +294,12 @@ def _canoe_process_running() -> bool:
             try:
                 handle = win32api.OpenProcess(0x0410, False, pid)  # QUERY_INFORMATION | VM_READ
                 try:
-                    name = win32process.GetModuleBaseName(handle, 0).lower()
+                    exe_path = win32process.GetModuleFileNameEx(handle, 0)
                 finally:
                     win32api.CloseHandle(handle)
             except Exception:
                 continue  # 无权限/已退出的进程
-            if name.startswith("canoe"):
+            if Path(exe_path).name.lower().startswith("canoe"):
                 return True
     except Exception:
         logger.exception("检测 CANoe 进程失败，按未运行处理")

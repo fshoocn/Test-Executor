@@ -44,6 +44,41 @@ def test_plan_run_log_file_roundtrip():
     assert clone.run_id == run.run_id
 
 
+def test_interrupted_runs_are_recovered_on_load(monkeypatch, tmp_path):
+    """上次进程异常退出遗留的 PENDING/RUNNING 记录在加载时修正为失败。"""
+    import json
+
+    from models import RunStatus
+
+    store = tmp_path / "runs.json"
+    store.write_text(
+        json.dumps([
+            PlanRun(plan_name="P1", status=RunStatus.RUNNING).to_dict(),
+            PlanRun(plan_name="P2", status=RunStatus.PASSED).to_dict(),
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(run_store, "STORE_FILE", store)
+    monkeypatch.setattr(run_store, "LOG_DIR", tmp_path / "run_logs")
+    with run_store._lock:
+        run_store._runs.clear()
+        run_store._loaded = False
+
+    runs = run_store.get_runs()
+    assert [r.status for r in runs] == [RunStatus.FAILED, RunStatus.PASSED]
+    assert runs[0].finished_at
+    assert any("异常中断" in line for line in runs[0].logs)
+    saved = json.loads(store.read_text(encoding="utf-8"))
+    assert saved[0]["status"] == RunStatus.FAILED.value
+
+
+def test_unsubscribe_removes_listener():
+    calls = []
+    run_store.subscribe(calls.append)
+    run_store.unsubscribe(calls.append)
+    assert calls.append not in run_store._listeners
+
+
 def test_run_log_file_unique_within_same_second(monkeypatch, tmp_path):
     """同一秒内同计划的两次运行不得共用（互相截断）日志文件。"""
     _fresh(monkeypatch, tmp_path)

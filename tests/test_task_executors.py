@@ -29,6 +29,15 @@ def _sleepy_folder(tmp_path) -> Path:
     return folder
 
 
+def test_empty_script_path_is_rejected(tmp_path):
+    """空脚本路径不得被当作当前目录执行（Path('').is_dir() 为 True）。"""
+    executor = task_executors.PytestExecutor()
+    task = Task(name="t", script_path="")
+    assert executor.supports(task) is False
+    res = executor.run(task, [], lambda _line: None)
+    assert not res.ok and "未关联脚本路径" in res.message
+
+
 def test_pytest_timeout_terminates_hung_test(tmp_path):
     """超时后强制终止 pytest 并判失败（不再永久阻塞执行线程）。"""
     folder = _sleepy_folder(tmp_path)
@@ -46,7 +55,7 @@ def test_pytest_cancel_terminates_running_test(tmp_path, monkeypatch):
     monkeypatch.setattr(run_control, "is_cancelled", lambda: True)
     folder = _sleepy_folder(tmp_path)
     task = Task(name="t", script_path=str(folder), timeout_s=0)
-    res = task_executors.PytestExecutor().run(task, [], lambda l: None)
+    res = task_executors.PytestExecutor().run(task, [], lambda _line: None)
 
     assert not res.ok and "取消" in res.message
 
@@ -60,7 +69,7 @@ def test_pytest_all_skipped_is_not_ok(tmp_path):
         encoding="utf-8",
     )
     task = Task(name="t", script_path=str(folder), timeout_s=60)
-    res = task_executors.PytestExecutor().run(task, [], lambda l: None)
+    res = task_executors.PytestExecutor().run(task, [], lambda _line: None)
 
     assert not res.ok
     assert "跳过" in res.message
@@ -140,6 +149,6 @@ def test_pytest_mixed_pass_and_skip_is_ok(tmp_path):
         encoding="utf-8",
     )
     task = Task(name="t", script_path=str(folder), timeout_s=60)
-    res = task_executors.PytestExecutor().run(task, [], lambda l: None)
+    res = task_executors.PytestExecutor().run(task, [], lambda _line: None)
 
     assert res.ok and res.passed == 1

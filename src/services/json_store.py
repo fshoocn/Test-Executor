@@ -11,12 +11,13 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from services import app_log
+from services.atomic_io import write_json_atomic
 
 logger = app_log.get_logger(__name__)
 
@@ -49,15 +50,7 @@ class JsonListStore:
                 self._items.clear()
 
     def _save(self) -> None:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.file.with_name(self.file.name + ".tmp")
-        tmp.write_text(
-            json.dumps(
-                [item.to_dict() for item in self._items], ensure_ascii=False, indent=2
-            ),
-            encoding="utf-8",
-        )
-        os.replace(tmp, self.file)  # 原子替换：崩溃时存档保持完整（最多丢最后一次写）
+        write_json_atomic(self.file, [item.to_dict() for item in self._items])
 
     def list(self) -> list[Any]:
         """全部元素（副本）。"""
@@ -69,6 +62,15 @@ class JsonListStore:
         with self._lock:
             self._ensure_loaded()
             return self._items[index]
+
+    def find_index(self, predicate: Callable[[Any], bool]) -> int | None:
+        """按条件查找元素索引，找不到返回 None。"""
+        with self._lock:
+            self._ensure_loaded()
+            for index, item in enumerate(self._items):
+                if predicate(item):
+                    return index
+            return None
 
     def add(self, item: Any) -> None:
         with self._lock:
