@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .case import Case
+from .ids import new_id
 from .task import ParamKind
 
 
@@ -29,7 +30,7 @@ class PytestOption:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "PytestOption":
+    def from_dict(cls, data: dict) -> PytestOption:
         try:
             kind = ParamKind(data.get("kind"))
         except ValueError:
@@ -50,6 +51,7 @@ class Script:
     空列表表示已解析且无自定义选项；CANoe 脚本恒为 ``None``。
     """
 
+    id: str = field(default_factory=new_id)  # 稳定标识（与名称/列表索引解耦）
     name: str = ""
     description: str = ""
     path: Path | None = None
@@ -58,6 +60,7 @@ class Script:
 
     def to_dict(self) -> dict:
         return {
+            "id": self.id,
             "name": self.name,
             "description": self.description,
             "path": str(self.path) if self.path is not None else None,
@@ -68,9 +71,10 @@ class Script:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Script":
+    def from_dict(cls, data: dict) -> Script:
         raw_options = data.get("options")
         return cls(
+            id=data.get("id") or new_id(),
             name=data.get("name", ""),
             description=data.get("description", ""),
             path=Path(data["path"]) if data.get("path") else None,

@@ -47,13 +47,16 @@ def start_plan_run(plan: TestPlan, all_tasks: list[Task]) -> PlanRun:
     with _start_lock:
         if run_store.is_running():
             raise RuntimeError("已有计划正在执行，请等待完成后再发起")
-        by_name = {t.name: t for t in all_tasks}
-        ordered: list[Task | None] = [by_name.get(n) for n in plan.task_names]
+        by_id = {t.id: t for t in all_tasks}
+        ordered: list[Task | None] = [by_id.get(tid) for tid in plan.task_ids]
         run = PlanRun(
             plan_name=plan.name,
             started_at=datetime.now().isoformat(timespec="seconds"),
             status=RunStatus.RUNNING,
-            tasks=[TaskResult(name=n) for n in plan.task_names],
+            tasks=[
+                TaskResult(name=task.name if task is not None else f"<缺失任务 {tid}>")
+                for tid, task in zip(plan.task_ids, ordered, strict=True)
+            ],
         )
         run_control.reset()
         run_store.begin(run)
@@ -83,7 +86,7 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task | None]) -> None:
             if plan.has_notify_mode(NotificationMode.PLAN_END):
                 notify_service.notify_run(
                     run,
-                    plan.notify_channels,
+                    plan.notify_channel_ids,
                     template=plan.plan_template,
                     log=log,
                 )
@@ -101,7 +104,7 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
         try:
             notify_service.notify_start(
                 run,
-                plan.notify_channels,
+                plan.notify_channel_ids,
                 template=plan.start_template,
                 log=log,
             )
@@ -128,15 +131,15 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
 
         if task is None:
             result.status = RunStatus.FAILED
-            result.message = "任务不存在（可能已被删除或重命名）"
-            log(f"!! 计划引用的任务 [{result.name}] 不存在（可能已被删除或重命名），标记为失败")
+            result.message = "任务不存在（可能已被删除）"
+            log(f"!! 计划引用的任务 [{result.name}] 不存在（可能已被删除），标记为失败")
             run_store.touch(run)
-            if plan.failure_action(result.name) == FailureAction.STOP:
+            if plan.failure_action(plan.task_ids[idx]) == FailureAction.STOP:
                 aborted = True
                 log(f"任务 [{result.name}] 失败且策略为“停止后续测试”，跳过剩余任务")
             continue
 
-        action = plan.failure_action(task.name)
+        action = plan.failure_action(task.id)
         result.status = RunStatus.RUNNING
         run_store.touch(run)
         log(
@@ -189,7 +192,7 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
                 notify_service.notify_task(
                     run,
                     result,
-                    channel_names=plan.notify_channels,
+                    channel_ids=plan.notify_channel_ids,
                     template=plan.task_template,
                     log=log,
                 )
@@ -223,7 +226,7 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
         try:
             notify_service.notify_run(
                 run,
-                plan.notify_channels,
+                plan.notify_channel_ids,
                 template=plan.plan_template,
                 log=log,
             )

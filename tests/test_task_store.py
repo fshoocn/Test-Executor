@@ -66,13 +66,14 @@ def test_legacy_param_kind_falls_back_to_default():
 
 def test_task_store_persists_across_reload(tmp_path, monkeypatch):
     _fresh(tmp_path, monkeypatch)
-    task_store.add_task(_sample_task())
-    task_store.update_task(0, _sample_task())
+    task = _sample_task()
+    task_store.add_task(task)
+    task_store.update_task(0, task)
     assert [t.name for t in task_store.get_tasks()] == ["登录冒烟"]
 
     # 模拟应用重启：全新实例应从磁盘恢复
     _fresh(tmp_path, monkeypatch)
-    assert task_store.get_tasks() == [_sample_task()]
+    assert task_store.get_tasks() == [task]
 
     task_store.delete_task(0)
     _fresh(tmp_path, monkeypatch)
@@ -93,36 +94,38 @@ def test_add_task_rejects_duplicate_names(tmp_path, monkeypatch):
     assert len(task_store.get_tasks()) == 2
 
 
-def test_rename_task_updates_plan_references(tmp_path, monkeypatch):
-    """任务改名同步更新计划引用（任务列表/失败策略/参数覆盖）。"""
+def test_rename_task_keeps_plan_references(tmp_path, monkeypatch):
+    """任务改名不影响计划引用（按稳定 id 引用）。"""
     _fresh(tmp_path, monkeypatch)
-    task_store.add_task(_sample_task())
+    task = _sample_task()
+    task_store.add_task(task)
     plan_store.add_plan(TestPlan(
         name="P1",
-        task_names=["登录冒烟", "其它任务"],
-        task_failure={"登录冒烟": FailureAction.STOP},
-        overrides={"登录冒烟": {"env:BASE_URL": "http://x"}},
+        task_ids=[task.id, "other-id"],
+        task_failure={task.id: FailureAction.STOP},
+        overrides={task.id: {"env:BASE_URL": "http://x"}},
     ))
 
-    task_store.update_task(0, replace(_sample_task(), name="登录冒烟V2"))
+    task_store.update_task(0, replace(task, name="登录冒烟V2"))
 
     plan = plan_store.get_plans()[0]
-    assert plan.task_names == ["登录冒烟V2", "其它任务"]
-    assert "登录冒烟V2" in plan.task_failure and "登录冒烟" not in plan.task_failure
-    assert "登录冒烟V2" in plan.overrides and "登录冒烟" not in plan.overrides
+    assert plan.task_ids == [task.id, "other-id"]
+    assert task.id in plan.task_failure
+    assert task.id in plan.overrides
 
 
 def test_delete_task_with_refs_removes_plan_references(tmp_path, monkeypatch):
     """删除任务被计划引用时：从计划中移除该任务（计划保留），返回受影响计划名。"""
     _fresh(tmp_path, monkeypatch)
-    task_store.add_task(_sample_task())
+    task = _sample_task()
+    task_store.add_task(task)
     plan_store.add_plan(TestPlan(
         name="P1",
-        task_names=["登录冒烟"],
-        task_failure={"登录冒烟": FailureAction.STOP},
-        overrides={"登录冒烟": {"env:BASE_URL": "http://x"}},
+        task_ids=[task.id],
+        task_failure={task.id: FailureAction.STOP},
+        overrides={task.id: {"env:BASE_URL": "http://x"}},
     ))
-    plan_store.add_plan(TestPlan(name="P2", task_names=["其它任务"]))
+    plan_store.add_plan(TestPlan(name="P2", task_ids=["other-id"]))
 
     assert task_store.find_task_references(0) == ["P1"]
     affected = task_store.delete_task_with_refs(0)
@@ -130,5 +133,5 @@ def test_delete_task_with_refs_removes_plan_references(tmp_path, monkeypatch):
     assert affected == ["P1"]
     assert task_store.get_tasks() == []
     p1, p2 = plan_store.get_plans()
-    assert p1.task_names == [] and p1.task_failure == {} and p1.overrides == {}
-    assert p2.task_names == ["其它任务"]  # 未引用的计划不受影响
+    assert p1.task_ids == [] and p1.task_failure == {} and p1.overrides == {}
+    assert p2.task_ids == ["other-id"]  # 未引用的计划不受影响

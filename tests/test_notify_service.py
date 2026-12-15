@@ -6,7 +6,6 @@ import pytest
 
 from models import NotificationChannel, PlanRun, RunStatus, TaskResult
 from services import notifiers, notify_service, notify_store
-from services.template_engine import TemplateError
 
 
 def _sample_run() -> PlanRun:
@@ -144,7 +143,7 @@ def test_notify_run_dispatches_to_selected_channels(monkeypatch):
     # 计划勾选「飞书1」「停用的」：只发「飞书1」
     count = notify_service.notify_run(
         _sample_run(),
-        ["飞书1", "停用的"],
+        [channels[0].id, channels[2].id],
         template="结果 {{ status_text }}",
         log=logs.append,
     )
@@ -168,7 +167,7 @@ def test_notify_run_uses_plan_summary_template(monkeypatch):
 
     count = notify_service.notify_run(
         _sample_run(),
-        ["飞书"],
+        [channels[0].id],
         template="汇总：{{ plan_name }} / {{ status_text }} / {{ run_id }}",
         log=lambda line: None,
     )
@@ -197,7 +196,7 @@ def test_notify_start_uses_plan_start_template(monkeypatch):
 
     count = notify_service.notify_start(
         run,
-        channel_names=["飞书"],
+        channel_ids=[channels[0].id],
         template="开始：{{ plan_name }} / {{ run_id }} / {{ task_count }}",
         log=lambda line: None,
     )
@@ -221,7 +220,7 @@ def test_notify_task_uses_plan_task_template(monkeypatch):
     count = notify_service.notify_task(
         run,
         run.tasks[1],
-        channel_names=["飞书"],
+        channel_ids=[channels[0].id],
         template="任务：{{ task_name }} / {{ status_text }} / {{ failed }} / {{ run_id }}",
         log=lambda line: None,
     )
@@ -243,6 +242,28 @@ def test_notify_run_skips_when_no_channel_selected(monkeypatch):
         _sample_run(), None, template="", log=logs.append
     ) == 0
     assert any("未勾选" in line for line in logs)
+
+
+def test_notify_run_deduplicates_channel_ids(monkeypatch):
+    """同一渠道 id 重复勾选时只发送一次。"""
+    sent = []
+
+    class FakeNotifier:
+        def send(self, channel, text):
+            sent.append(channel.name)
+
+    channels = [NotificationChannel(name="飞书", enabled=True)]
+    monkeypatch.setattr(notify_store, "get_channels", lambda: channels)
+    monkeypatch.setattr(notifiers, "create_notifier", lambda ch: FakeNotifier())
+
+    count = notify_service.notify_run(
+        _sample_run(),
+        [channels[0].id, channels[0].id],
+        template="汇总",
+        log=lambda line: None,
+    )
+    assert count == 1
+    assert sent == ["飞书"]
 
 
 def test_notify_run_reports_missing_channel(monkeypatch):
@@ -279,7 +300,7 @@ def test_notify_run_tolerates_channel_failure(monkeypatch):
     logs = []
     count = notify_service.notify_run(
         _sample_run(),
-        ["坏渠道", "好渠道"],
+        [channels[0].id, channels[1].id],
         template="通知模板",
         log=logs.append,
     )

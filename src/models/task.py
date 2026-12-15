@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from .ids import new_id
+
 
 class ParamSource(str, Enum):
     """参数的来源（作用方式）。"""
@@ -49,7 +51,7 @@ class TaskParam:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "TaskParam":
+    def from_dict(cls, data: dict) -> TaskParam:
         return cls(
             name=data.get("name", ""),
             source=_enum_or(ParamSource, data.get("source"), ParamSource.ENV),
@@ -75,8 +77,10 @@ class Task:
     正整数为限时秒数。
     """
 
+    id: str = field(default_factory=new_id)  # 稳定标识（与名称/列表索引解耦）
     name: str = ""
     description: str = ""
+    script_id: str = ""  # 关联脚本的稳定标识
     script_name: str = ""  # 关联脚本的名字（冗余保存，脚本删除后仍可识别）
     script_path: str = ""  # 关联脚本的路径（在 script_store 中定位脚本）
     case_keys: list[str] = field(default_factory=list)  # 筛选的用例（"文件/类/用例名"）
@@ -90,8 +94,10 @@ class Task:
 
     def to_dict(self) -> dict:
         return {
+            "id": self.id,
             "name": self.name,
             "description": self.description,
+            "script_id": self.script_id,
             "script_name": self.script_name,
             "script_path": self.script_path,
             "case_keys": list(self.case_keys),
@@ -100,15 +106,17 @@ class Task:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Task":
+    def from_dict(cls, data: dict) -> Task:
         timeout_s = data.get("timeout_s")
         try:
             timeout_s = int(timeout_s) if timeout_s is not None else None
         except (TypeError, ValueError):
             timeout_s = None
         return cls(
+            id=data.get("id") or new_id(),
             name=data.get("name", ""),
             description=data.get("description", ""),
+            script_id=data.get("script_id", ""),
             script_name=data.get("script_name", ""),
             script_path=data.get("script_path", ""),
             case_keys=list(data.get("case_keys", [])),

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from .ids import new_id
 
 # 渠道类型：飞书 Webhook 机器人（后续可扩展钉钉/企微/邮件等）
 CHANNEL_FEISHU_WEBHOOK = "feishu_webhook"
@@ -72,6 +74,7 @@ class NotificationChannel:
 
     __test__ = False  # 防止 pytest 把本实体当作测试类收集
 
+    id: str = field(default_factory=new_id)  # 稳定标识（与名称/列表索引解耦）
     name: str = ""
     channel_type: str = CHANNEL_FEISHU_WEBHOOK
     webhook_url: str = ""
@@ -79,6 +82,7 @@ class NotificationChannel:
 
     def to_dict(self) -> dict:
         return {
+            "id": self.id,
             "name": self.name,
             "channel_type": self.channel_type,
             "webhook_url": self.webhook_url,
@@ -88,6 +92,7 @@ class NotificationChannel:
     @classmethod
     def from_dict(cls, data: dict) -> NotificationChannel:
         return cls(
+            id=data.get("id") or new_id(),
             name=data.get("name", ""),
             channel_type=data.get("channel_type", CHANNEL_FEISHU_WEBHOOK),
             webhook_url=data.get("webhook_url", ""),

@@ -1,7 +1,7 @@
 """计划执行器的测试：失败处理策略、缺失任务、取消、pytest 真实执行、结果模型。"""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
 
@@ -38,8 +38,8 @@ def _fresh_store(tmp_path, monkeypatch):
 
 def _run_sync(plan, tasks, monkeypatch, fake):
     monkeypatch.setattr(plan_runner, "_execute_task", fake)
-    by_name = {t.name: t for t in tasks}
-    ordered = [by_name[n] for n in plan.task_names]
+    by_id = {t.id: t for t in tasks}
+    ordered = [by_id[tid] for tid in plan.task_ids]
     run = PlanRun(plan_name=plan.name, status=RunStatus.RUNNING,
                   tasks=[TaskResult(name=t.name) for t in ordered])
     plan_runner._execute(run, plan, ordered)
@@ -77,12 +77,12 @@ def test_stop_policy_skips_remaining(tmp_path, monkeypatch):
         calls.append(task.name)
         return ExecResult(ok=task.name != "T1", passed=1, failed=0, total=1)
 
+    tasks = [Task(name=n) for n in ("T1", "T2", "T3")]
     plan = TestPlan(
         name="P",
-        task_names=["T1", "T2", "T3"],
-        task_failure={"T1": FailureAction.STOP},
+        task_ids=[t.id for t in tasks],
+        task_failure={tasks[0].id: FailureAction.STOP},
     )
-    tasks = [Task(name=n) for n in ("T1", "T2", "T3")]
     run = _run_sync(plan, tasks, monkeypatch, fake)
 
     assert calls == ["T1"]
@@ -100,12 +100,12 @@ def test_continue_policy_runs_all(tmp_path, monkeypatch):
         calls.append(task.name)
         return ExecResult(ok=task.name != "T1", passed=1, failed=0, total=1)
 
+    tasks = [Task(name=n) for n in ("T1", "T2", "T3")]
     plan = TestPlan(
         name="P",
-        task_names=["T1", "T2", "T3"],
-        task_failure={"T1": FailureAction.CONTINUE},
+        task_ids=[t.id for t in tasks],
+        task_failure={tasks[0].id: FailureAction.CONTINUE},
     )
-    tasks = [Task(name=n) for n in ("T1", "T2", "T3")]
     run = _run_sync(plan, tasks, monkeypatch, fake)
 
     assert calls == ["T1", "T2", "T3"]
@@ -127,15 +127,15 @@ def test_combined_task_and_plan_notifications(tmp_path, monkeypatch):
     def fake_execute(task, params, log):
         return ExecResult(ok=True, passed=1, failed=0, total=1)
 
-    def fake_task_notify(run, task_result, channel_names=None, template=None, log=None):
+    def fake_task_notify(run, task_result, channel_ids=None, template=None, log=None):
         task_notifications.append(
-            (task_result.name, list(channel_names or []), template)
+            (task_result.name, list(channel_ids or []), template)
         )
         return 1
 
-    def fake_summary_notify(run, channel_names=None, log=None, template=None):
+    def fake_summary_notify(run, channel_ids=None, log=None, template=None):
         summary_notifications.append(
-            (run.plan_name, list(channel_names or []), template)
+            (run.plan_name, list(channel_ids or []), template)
         )
         return 1
 
@@ -143,10 +143,11 @@ def test_combined_task_and_plan_notifications(tmp_path, monkeypatch):
     monkeypatch.setattr(plan_runner.notify_service, "notify_task", fake_task_notify)
     monkeypatch.setattr(plan_runner.notify_service, "notify_run", fake_summary_notify)
 
+    tasks = [Task(name="T1"), Task(name="T2")]
     plan = TestPlan(
         name="P",
-        task_names=["T1", "T2"],
-        notify_channels=["飞书"],
+        task_ids=[t.id for t in tasks],
+        notify_channel_ids=["飞书"],
         notify_modes=[
             NotificationMode.TASK_END,
             NotificationMode.PLAN_END,
@@ -155,7 +156,6 @@ def test_combined_task_and_plan_notifications(tmp_path, monkeypatch):
         plan_template="汇总模板",
         task_template="任务模板",
     )
-    tasks = [Task(name="T1"), Task(name="T2")]
     _run_sync(plan, tasks, monkeypatch, fake_execute)
 
     assert task_notifications == [
@@ -178,7 +178,7 @@ def test_plan_end_notification_does_not_send_task_notifications(tmp_path, monkey
         task_calls.append(kwargs)
         return 1
 
-    def fake_summary_notify(run, channel_names=None, log=None, template=None):
+    def fake_summary_notify(run, channel_ids=None, log=None, template=None):
         summary_calls.append(template)
         return 1
 
@@ -186,16 +186,17 @@ def test_plan_end_notification_does_not_send_task_notifications(tmp_path, monkey
     monkeypatch.setattr(plan_runner.notify_service, "notify_task", fake_task_notify)
     monkeypatch.setattr(plan_runner.notify_service, "notify_run", fake_summary_notify)
 
+    task = Task(name="T1")
     plan = TestPlan(
         name="P",
-        task_names=["T1"],
-        notify_channels=["飞书"],
+        task_ids=[task.id],
+        notify_channel_ids=["飞书"],
         notify_modes=[NotificationMode.PLAN_END],
         start_template="开始模板",
         plan_template="汇总模板",
         task_template="不会使用的任务模板",
     )
-    run = _run_sync(plan, [Task(name="T1")], monkeypatch, fake_execute)
+    run = _run_sync(plan, [task], monkeypatch, fake_execute)
 
     assert task_calls == []
     assert summary_calls == ["汇总模板"]
@@ -211,7 +212,7 @@ def test_plan_start_notification_is_sent_before_tasks(tmp_path, monkeypatch):
         events.append(("task", task.name))
         return ExecResult(ok=True, passed=1, failed=0, total=1)
 
-    def fake_start_notify(run, channel_names=None, template=None, log=None):
+    def fake_start_notify(run, channel_ids=None, template=None, log=None):
         events.append(("start", run.plan_name))
         return 1
 
@@ -223,14 +224,15 @@ def test_plan_start_notification_is_sent_before_tasks(tmp_path, monkeypatch):
         lambda *args, **kwargs: 0,
     )
 
+    task = Task(name="T1")
     plan = TestPlan(
         name="P",
-        task_names=["T1"],
-        notify_channels=["飞书"],
+        task_ids=[task.id],
+        notify_channel_ids=["飞书"],
         notify_modes=[NotificationMode.PLAN_START],
         start_template="开始模板",
     )
-    _run_sync(plan, [Task(name="T1")], monkeypatch, fake_execute)
+    _run_sync(plan, [task], monkeypatch, fake_execute)
 
     assert events == [("start", "P"), ("task", "T1")]
 
@@ -269,7 +271,7 @@ def test_pytest_selected_cases_only(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
     folder = _make_pytest_folder(tmp_path)
     task = Task(name="t", script_path=str(folder), case_keys=["test_ok.py/test_pass"])
-    res = plan_runner._execute_task(task, [], lambda l: None)
+    res = plan_runner._execute_task(task, [], lambda _line: None)
 
     assert res.ok
     assert (res.total, res.passed, res.failed) == (1, 1, 0)
@@ -288,7 +290,7 @@ def test_pytest_env_params_injected(tmp_path, monkeypatch):
     )
     task = Task(name="t", script_path=str(folder))
     params = [TaskParam(name="SMOKE_FLAG", value="on")]
-    res = plan_runner._execute_task(task, params, lambda l: None)
+    res = plan_runner._execute_task(task, params, lambda _line: None)
     assert res.ok and res.passed == 1
 
 
@@ -318,7 +320,7 @@ def test_pytest_options_passed_to_command_line(tmp_path, monkeypatch):
         TaskParam(name="--off", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="false"),
         TaskParam(name="--mode", source=ParamSource.OPTION, value="fast"),
     ]
-    res = plan_runner._execute_task(Task(name="t", script_path=str(folder)), params, lambda l: None)
+    res = plan_runner._execute_task(Task(name="t", script_path=str(folder)), params, lambda _line: None)
     assert res.ok and res.passed == 1
 
 
@@ -332,12 +334,13 @@ def test_missing_task_marked_failed_and_applies_policy(tmp_path, monkeypatch):
         return ExecResult(ok=True, passed=1, failed=0, total=1)
 
     monkeypatch.setattr(plan_runner, "_execute_task", fake)
-    plan = TestPlan(name="P", task_names=["T1", "Ghost", "T2"])
+    t1, t2 = Task(name="T1"), Task(name="T2")
+    plan = TestPlan(name="P", task_ids=[t1.id, "ghost-id", t2.id])
     run = PlanRun(
         plan_name="P", status=RunStatus.RUNNING,
-        tasks=[TaskResult(name=n) for n in plan.task_names],
+        tasks=[TaskResult(name=n) for n in ("T1", "<缺失任务 ghost-id>", "T2")],
     )
-    plan_runner._execute(run, plan, [Task(name="T1"), None, Task(name="T2")])
+    plan_runner._execute(run, plan, [t1, None, t2])
 
     ghost = run.tasks[1]
     assert ghost.status == RunStatus.FAILED
@@ -357,16 +360,17 @@ def test_missing_task_continue_policy_runs_remaining(tmp_path, monkeypatch):
         return ExecResult(ok=True, passed=1, failed=0, total=1)
 
     monkeypatch.setattr(plan_runner, "_execute_task", fake)
+    t2 = Task(name="T2")
     plan = TestPlan(
         name="P",
-        task_names=["Ghost", "T2"],
-        task_failure={"Ghost": FailureAction.CONTINUE},
+        task_ids=["ghost-id", t2.id],
+        task_failure={"ghost-id": FailureAction.CONTINUE},
     )
     run = PlanRun(
         plan_name="P", status=RunStatus.RUNNING,
-        tasks=[TaskResult(name=n) for n in plan.task_names],
+        tasks=[TaskResult(name="<缺失任务 ghost-id>"), TaskResult(name="T2")],
     )
-    plan_runner._execute(run, plan, [None, Task(name="T2")])
+    plan_runner._execute(run, plan, [None, t2])
 
     assert run.tasks[0].status == RunStatus.FAILED and "不存在" in run.tasks[0].message
     assert calls == ["T2"]
@@ -382,13 +386,13 @@ def test_cancel_marks_remaining_skipped_and_run_stopped(tmp_path, monkeypatch):
         return ExecResult(ok=False, message="已取消，已终止 pytest 进程")
 
     monkeypatch.setattr(plan_runner, "_execute_task", fake)
-    names = ["T1", "T2", "T3"]
-    plan = TestPlan(name="P", task_names=names)
+    tasks = [Task(name=n) for n in ("T1", "T2", "T3")]
+    plan = TestPlan(name="P", task_ids=[t.id for t in tasks])
     run = PlanRun(
         plan_name="P", status=RunStatus.RUNNING,
-        tasks=[TaskResult(name=n) for n in names],
+        tasks=[TaskResult(name=t.name) for t in tasks],
     )
-    plan_runner._execute(run, plan, [Task(name=n) for n in names])
+    plan_runner._execute(run, plan, tasks)
     run_control.reset()
 
     assert run.tasks[0].status == RunStatus.STOPPED  # 取消的当前任务不算失败
@@ -403,7 +407,7 @@ def test_start_plan_run_refuses_concurrent_run(tmp_path, monkeypatch):
     run_store._runs.append(PlanRun(plan_name="X", status=RunStatus.RUNNING))
 
     with pytest.raises(RuntimeError, match="已有计划正在执行"):
-        plan_runner.start_plan_run(TestPlan(name="P", task_names=[]), [])
+        plan_runner.start_plan_run(TestPlan(name="P", task_ids=[]), [])
 
 
 def test_unexpected_thread_error_marks_run_failed(tmp_path, monkeypatch):
@@ -414,9 +418,10 @@ def test_unexpected_thread_error_marks_run_failed(tmp_path, monkeypatch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(plan_runner.plan_service, "task_run_params", boom)
-    plan = TestPlan(name="P", task_names=["T1"])
+    task = Task(name="T1")
+    plan = TestPlan(name="P", task_ids=[task.id])
     run = PlanRun(plan_name="P", status=RunStatus.RUNNING, tasks=[TaskResult(name="T1")])
-    plan_runner._execute(run, plan, [Task(name="T1")])
+    plan_runner._execute(run, plan, [task])
 
     assert run.status == RunStatus.FAILED
     assert run.finished_at

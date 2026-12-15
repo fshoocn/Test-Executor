@@ -7,6 +7,15 @@ import flet_shadcn_ui as shad
 
 from models import Case, CaseSet, Script
 from services import app_log, canoe_parser, script_importers, script_store
+from services.case_tree import (
+    count_cases as _count_cases,
+)
+from services.case_tree import (
+    group_keys as _group_keys,
+)
+from services.case_tree import (
+    shift_script_keys as _shift_script_keys,
+)
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import confirm_dialog, empty_hint, page_title, show_message
 
@@ -20,46 +29,6 @@ _MENU_ICONS: dict = {}
 # 窗口窄于各列最小宽之和时表格自动横向滚动
 _COL_TREE_WIDTH = 320
 _COL_TAG_WIDTH = 180
-
-
-def _count_cases(cases: list[Case]) -> int:
-    total = 0
-    for case in cases:
-        if isinstance(case, CaseSet):
-            total += _count_cases(case.cases)
-        else:
-            total += 1
-    return total
-
-
-def _group_keys(cases: list[Case], prefix: str = "") -> list[str]:
-    """返回树中所有 CaseSet 的行键，用于默认展开完整层级。"""
-    keys: list[str] = []
-    for i, case in enumerate(cases):
-        if isinstance(case, CaseSet):
-            key = f"{prefix}{i}"
-            keys.append(key)
-            keys.extend(_group_keys(case.cases, f"{key}."))
-    return keys
-
-
-def _shift_script_keys(keys: list[str], deleted: int) -> list[str]:
-    """删除脚本后迁移以脚本索引开头的状态键：去掉已删脚本的键，
-    索引大于 ``deleted`` 的整体左移一位。支持 ``script-N``（手风琴展开）
-    和 ``N/sub``（用例表格分组展开）两种键格式。"""
-    result: list[str] = []
-    for key in keys:
-        if key.startswith("script-"):
-            index, rest = int(key[len("script-"):]), None
-        else:
-            head, _, rest = key.partition("/")
-            index = int(head)
-        if index == deleted:
-            continue
-        if index > deleted:
-            index -= 1
-        result.append(f"script-{index}" if rest is None else f"{index}/{rest}")
-    return result
 
 
 def _case_rows(cases: list[Case], prefix: str = "") -> list[TableRow]:

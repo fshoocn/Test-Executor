@@ -4,8 +4,7 @@
 webhook 地址经 :mod:`services.secret_store` 加密后落盘（DPAPI），
 对外接口始终是明文，旧版明文存档读取兼容、下次保存自动升级为密文。
 
-渠道名在存储层保证唯一（计划按名字引用渠道）；渠道改名/删除时同步
-维护计划中的引用，避免通知悄悄失效。
+渠道名在存储层保证唯一；计划按稳定 id 引用渠道，删除渠道时同步清理引用。
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ from dataclasses import replace
 from models import NotificationChannel
 from services import paths, plan_store, secret_store
 from services.json_store import JsonListStore
+from services.store_utils import ensure_unique_name
 
 DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "notifications.json"
@@ -37,11 +37,20 @@ def get_channels() -> list[NotificationChannel]:
     return [_revealed(c) for c in _store.list()]
 
 
+def find_channel_by_id(channel_id: str) -> NotificationChannel | None:
+    """按稳定 id 查找通知渠道（webhook 为明文）。"""
+    index = _store.find_index(lambda c: c.id == channel_id)
+    return _revealed(_store.get(index)) if index is not None else None
+
+
 def _check_unique_name(name: str, exclude_index: int | None = None) -> None:
-    """渠道名查重（计划按名字引用渠道），重名抛 :class:`ValueError`。"""
-    for i, c in enumerate(_store.list()):
-        if i != exclude_index and c.name == name:
-            raise ValueError(f"通知渠道名已存在：{name}（渠道名必须唯一，计划按名字引用渠道）")
+    ensure_unique_name(
+        _store.list(),
+        name,
+        exclude_index,
+        label="通知渠道名",
+        reason="计划按 id 引用渠道",
+    )
 
 
 def add_channel(channel: NotificationChannel) -> None:
@@ -51,17 +60,9 @@ def add_channel(channel: NotificationChannel) -> None:
 
 
 def update_channel(index: int, channel: NotificationChannel) -> None:
-    """替换指定位置的通知渠道并保存（webhook 加密落盘）。
-
-    渠道改名时同步更新引用它的计划（notify_channels）。
-    """
+    """替换指定位置的通知渠道并保存（webhook 加密落盘）。"""
     _check_unique_name(channel.name, exclude_index=index)
-    old_name = _store.get(index).name
     _store.update(index, _protected(channel))
-    if old_name != channel.name:
-        for i, plan in enumerate(plan_store.get_plans()):
-            if plan.rename_notify_channel(old_name, channel.name):
-                plan_store.update_plan(i, plan)
 
 
 def delete_channel(index: int) -> None:
@@ -71,8 +72,8 @@ def delete_channel(index: int) -> None:
 
 def find_channel_references(index: int) -> list[str]:
     """返回引用指定渠道的计划名列表（供删除前预览）。"""
-    name = _store.get(index).name
-    return [p.name for p in plan_store.get_plans() if name in p.notify_channels]
+    channel_id = _store.get(index).id
+    return [p.name for p in plan_store.get_plans() if channel_id in p.notify_channel_ids]
 
 
 def delete_channel_with_refs(index: int) -> list[str]:
@@ -80,11 +81,7 @@ def delete_channel_with_refs(index: int) -> list[str]:
 
     返回受影响的计划名列表。
     """
-    name = _store.get(index).name
-    affected: list[str] = []
-    for i, plan in enumerate(plan_store.get_plans()):
-        if plan.drop_notify_channel(name):
-            plan_store.update_plan(i, plan)
-            affected.append(plan.name)
+    channel_id = _store.get(index).id
+    affected = plan_store.mutate_plans(lambda plan: plan.drop_notify_channel(channel_id))
     _store.delete(index)
     return affected

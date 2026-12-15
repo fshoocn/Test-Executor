@@ -36,7 +36,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 
-from models import PlanRun, RunStatus, TaskResult
+from models import NotificationChannel, PlanRun, RunStatus, TaskResult
 from services import app_log, notifiers, notify_store, template_engine
 
 logger = app_log.get_logger(__name__)
@@ -64,6 +64,13 @@ STATUS_TEXT = {
     RunStatus.SKIPPED: "已跳过",
 }
 
+_TERMINAL_STATUSES = (
+    RunStatus.PASSED,
+    RunStatus.FAILED,
+    RunStatus.STOPPED,
+    RunStatus.SKIPPED,
+)
+
 
 def _task_context(t: TaskResult) -> dict:
     failed_case_names = list(dict.fromkeys(t.failed_case_names))
@@ -88,6 +95,25 @@ def _task_context(t: TaskResult) -> dict:
     }
 
 
+def _progress_fields(run: PlanRun) -> dict:
+    task_count = len(run.tasks)
+    completed_tasks = sum(1 for t in run.tasks if t.status in _TERMINAL_STATUSES)
+    progress_percent = round(completed_tasks / task_count * 100, 1) if task_count else 0.0
+    progress_percent_text = (
+        f"{int(progress_percent)}%" if progress_percent.is_integer() else f"{progress_percent}%"
+    )
+    return {
+        "task_count": task_count,
+        "total_tasks": task_count,
+        "completed_tasks": completed_tasks,
+        "remaining_tasks": max(0, task_count - completed_tasks),
+        "progress": f"{completed_tasks}/{task_count}",
+        "progress_percent": progress_percent,
+        "progress_percent_text": progress_percent_text,
+        "progress_text": f"{completed_tasks}/{task_count}",
+    }
+
+
 def build_context(run: PlanRun) -> dict:
     """把一次计划运行记录转成模板变量表。"""
     tasks = [_task_context(t) for t in run.tasks]
@@ -95,22 +121,10 @@ def build_context(run: PlanRun) -> dict:
     passed = sum(t.passed for t in run.tasks)
     failed = sum(t.failed for t in run.tasks)
     skipped = sum(t.skipped for t in run.tasks)
-    executed_total = passed + failed
     passed_tasks = sum(1 for t in run.tasks if t.status == RunStatus.PASSED)
     failed_tasks = sum(1 for t in run.tasks if t.status == RunStatus.FAILED)
     stopped_tasks = sum(1 for t in run.tasks if t.status == RunStatus.STOPPED)
     skipped_tasks = sum(1 for t in run.tasks if t.status == RunStatus.SKIPPED)
-    task_count = len(run.tasks)
-    completed_tasks = sum(
-        1
-        for t in run.tasks
-        if t.status
-        in (RunStatus.PASSED, RunStatus.FAILED, RunStatus.STOPPED, RunStatus.SKIPPED)
-    )
-    progress_percent = round(completed_tasks / task_count * 100, 1) if task_count else 0.0
-    progress_percent_text = (
-        f"{int(progress_percent)}%" if progress_percent.is_integer() else f"{progress_percent}%"
-    )
     failed_details: list[dict[str, str]] = []
     failed_case_names: list[str] = []
     html_report_paths: list[str] = []
@@ -142,26 +156,17 @@ def build_context(run: PlanRun) -> dict:
         "plan_name": run.plan_name,
         "started_at": run.started_at,
         "finished_at": run.finished_at,
-        "duration": round(
-            sum(t.duration for t in run.tasks), 1
-        ),
+        "duration": round(sum(t.duration for t in run.tasks), 1),
         "total": total,
         "passed": passed,
         "failed": failed,
         "skipped": skipped,
-        "executed_total": executed_total,
+        "executed_total": passed + failed,
         "passed_tasks": passed_tasks,
         "failed_tasks": failed_tasks,
         "stopped_tasks": stopped_tasks,
         "skipped_tasks": skipped_tasks,
-        "task_count": task_count,
-        "total_tasks": task_count,
-        "completed_tasks": completed_tasks,
-        "remaining_tasks": max(0, task_count - completed_tasks),
-        "progress": f"{completed_tasks}/{task_count}",
-        "progress_percent": progress_percent,
-        "progress_percent_text": progress_percent_text,
-        "progress_text": f"{completed_tasks}/{task_count}",
+        **_progress_fields(run),
         "failed_case_names": [detail["name"] for detail in failed_details[:10]],
         "failed_case_details": failed_details,
         "top_failed_case_names": [detail["display_name"] for detail in failed_details[:10]],
@@ -179,8 +184,6 @@ def build_context(run: PlanRun) -> dict:
 def build_start_context(run: PlanRun) -> dict:
     """把计划开始时的运行记录转成测试开始通知模板变量表。"""
     tasks = [_task_context(t) for t in run.tasks]
-    task_count = len(run.tasks)
-    task_names = [task.name for task in run.tasks]
     return {
         "notify_type": "start",
         "run_id": run.run_id,
@@ -197,15 +200,8 @@ def build_start_context(run: PlanRun) -> dict:
         "executed_total": 0,
         "passed_tasks": 0,
         "failed_tasks": 0,
-        "task_count": task_count,
-        "total_tasks": task_count,
-        "completed_tasks": 0,
-        "remaining_tasks": task_count,
-        "progress": f"0/{task_count}",
-        "progress_percent": 0.0,
-        "progress_percent_text": "0%",
-        "progress_text": f"0/{task_count}",
-        "task_names": task_names,
+        **_progress_fields(run),
+        "task_names": [task.name for task in run.tasks],
         "tasks": tasks,
     }
 
@@ -213,21 +209,16 @@ def build_start_context(run: PlanRun) -> dict:
 def build_task_context(run: PlanRun, task: TaskResult) -> dict:
     """把单个任务结果转成逐任务通知模板变量表。"""
     task_data = _task_context(task)
-    task_count = len(run.tasks)
-    terminal_statuses = (
-        RunStatus.PASSED,
-        RunStatus.FAILED,
-        RunStatus.STOPPED,
-        RunStatus.SKIPPED,
-    )
-    completed_tasks = sum(1 for item in run.tasks if item.status in terminal_statuses)
-    progress_percent = round(completed_tasks / task_count * 100, 1) if task_count else 0.0
-    progress_percent_text = (
-        f"{int(progress_percent)}%"
-        if progress_percent.is_integer()
-        else f"{progress_percent}%"
-    )
+    progress = _progress_fields(run)
     failed_case_names = list(dict.fromkeys(task.failed_case_names))
+    task_number = next(
+        (
+            index
+            for index, item in enumerate(run.tasks, start=1)
+            if item is task or item.name == task.name
+        ),
+        progress["completed_tasks"],
+    )
     return {
         "notify_type": "task",
         "run_id": run.run_id,
@@ -245,22 +236,8 @@ def build_task_context(run: PlanRun, task: TaskResult) -> dict:
         "skipped": task.skipped,
         "executed_total": task.passed + task.failed,
         "task_total": task.total,
-        "task_number": next(
-            (
-                index
-                for index, item in enumerate(run.tasks, start=1)
-                if item is task or item.name == task.name
-            ),
-            completed_tasks,
-        ),
-        "task_count": task_count,
-        "total_tasks": task_count,
-        "completed_tasks": completed_tasks,
-        "remaining_tasks": max(0, task_count - completed_tasks),
-        "progress": f"{completed_tasks}/{task_count}",
-        "progress_percent": progress_percent,
-        "progress_percent_text": progress_percent_text,
-        "progress_text": f"{completed_tasks}/{task_count}",
+        "task_number": task_number,
+        **progress,
         "passed_tasks": 1 if task.status == RunStatus.PASSED else 0,
         "failed_tasks": 1 if task.status == RunStatus.FAILED else 0,
         "tasks": [task_data],
@@ -282,33 +259,42 @@ def render_template(template: str, context: dict) -> str:
     return template_engine.render(template, context)
 
 
-def sample_context() -> dict:
-    """示例模板变量表：供通知页预览模板 / 测试发送使用。"""
-    sample = PlanRun(
+def _sample_run() -> PlanRun:
+    return PlanRun(
         plan_name="示例计划",
         started_at="2026-12-09 10:00:00",
         finished_at="2026-12-09 10:05:30",
         status=RunStatus.FAILED,
         tasks=[
             TaskResult(
-                name="冒烟任务A", status=RunStatus.PASSED,
-                total=10, passed=10, failed=0, duration=120.0,
+                name="冒烟任务A",
+                status=RunStatus.PASSED,
+                total=10,
+                passed=10,
+                failed=0,
+                duration=120.0,
                 message="通过 10 / 失败 0 / 参与用例 10",
             ),
             TaskResult(
-                name="冒烟任务B", status=RunStatus.FAILED,
-                total=8, passed=6, failed=2, duration=95.5,
+                name="冒烟任务B",
+                status=RunStatus.FAILED,
+                total=8,
+                passed=6,
+                failed=2,
+                duration=95.5,
                 message="通过 6 / 失败 2 / 参与用例 8；失败明细: case_login(Verdict FAIL)",
                 failed_case_names=["case_login", "case_payment"],
             ),
         ],
     )
-    context = build_context(sample)
-    context["finished_at"] = sample.finished_at
-    return context
+
+
+def sample_context() -> dict:
+    """示例模板变量表：供通知页预览模板 / 测试发送使用。"""
+    return build_context(_sample_run())
+
 
 def sample_start_context() -> dict:
-
     """测试开始模板的示例变量表。"""
     sample = PlanRun(
         plan_name="示例计划",
@@ -323,208 +309,116 @@ def sample_start_context() -> dict:
 
 
 def sample_task_context() -> dict:
-    """逐任务模板的示例变量表。"""
-    sample = sample_context()
-    task = sample["tasks"][1]
-    failed_case_names = ["case_login", "case_payment"]
-    return {
-        "notify_type": "task",
-        "run_id": sample["run_id"],
-        "status": task["status"],
-        "status_text": task["status_text"],
-        "plan_name": sample["plan_name"],
-        "task_name": task["name"],
-        "name": task["name"],
-        "started_at": sample["started_at"],
-        "finished_at": "2026-12-09 10:03:15",
-        "duration": task["duration"],
-        "total": task["total"],
-        "passed": task["passed"],
-        "failed": task["failed"],
-        "skipped": task["skipped"] if "skipped" in task else 0,
-        "executed_total": (task["passed"] + task["failed"]),
-        "task_number": 2,
-        "completed_tasks": 2,
-        "remaining_tasks": 0,
-        "total_tasks": 2,
-        "task_count": 2,
-        "progress": "2/2",
-        "progress_text": "2/2",
-        "progress_percent": 100.0,
-        "progress_percent_text": "100%",
-        "passed_tasks": 0,
-        "failed_tasks": 1,
-        "tasks": [task],
-        "task": task,
-        "message": task["message"],
-        "report_path": "D:\\SmokeTest\\Reports\\冒烟任务B.html",
-        "log_dir": "D:\\SmokeTest\\data\\task_artifacts\\pytest_冒烟任务B",
-        "html_report_path": "D:\\SmokeTest\\Reports\\冒烟任务B.html",
-        "test_report_path": "D:\\SmokeTest\\Reports\\冒烟任务B.html",
-        "run_log_file": sample["log_file"] if sample.get("log_file") else "",
-        "failed_case_names": failed_case_names,
-        "first_failed_case_names": failed_case_names,
-        "failed_case_count": len(failed_case_names),
-    }
+    """逐任务模板的示例变量表（与真实上下文同构）。"""
+    sample = _sample_run()
+    return build_task_context(sample, sample.tasks[1])
+
+
+def _resolve_channels(
+    channel_ids: list[str] | None,
+    log: Callable[[str], None],
+    label: str,
+) -> list[NotificationChannel]:
+    """按计划勾选的渠道 id 解析出可用渠道（不存在/已停用跳过并记日志）。"""
+    wanted = list(dict.fromkeys(cid for cid in (channel_ids or []) if cid))
+    if not wanted:
+        log(f"计划未勾选通知渠道，跳过{label}")
+        return []
+    by_id = {channel.id: channel for channel in notify_store.get_channels()}
+    channels: list[NotificationChannel] = []
+    for channel_id in wanted:
+        channel = by_id.get(channel_id)
+        if channel is None:
+            log(f"计划勾选的通知渠道「{channel_id}」不存在，跳过{label}")
+            continue
+        if not channel.enabled:
+            log(f"通知渠道「{channel.name}」已停用，跳过{label}")
+            continue
+        channels.append(channel)
+    return channels
+
+
+def _dispatch(
+    channel_ids: list[str] | None,
+    context: dict,
+    template: str,
+    log: Callable[[str], None],
+    label: str,
+    prefix: str = "",
+) -> int:
+    """渲染模板并逐渠道发送（单渠道失败只记日志，不影响其它渠道）。"""
+    def _log(line: str) -> None:
+        log(f"[NOTIFY] {line}")
+
+    channels = _resolve_channels(channel_ids, _log, label)
+    if not channels:
+        return 0
+    sent = 0
+    for channel in channels:
+        name = channel.name or channel.channel_type
+        try:
+            text = render_template(template, context)
+            notifiers.create_notifier(channel).send(channel, text)
+        except (template_engine.TemplateError, notifiers.NotifyError) as ex:
+            _log(f"{prefix}渠道「{name}」{label}发送失败: {ex}")
+            continue
+        except Exception as ex:
+            logger.exception("%s渠道 %s 发送异常", label, name)
+            _log(f"{prefix}渠道「{name}」{label}发送异常: {type(ex).__name__}: {ex}")
+            continue
+        sent += 1
+        _log(f"{prefix}渠道「{name}」{label}发送成功")
+    return sent
 
 
 def notify_start(
     run: PlanRun,
-    channel_names: list[str] | None = None,
+    channel_ids: list[str] | None = None,
     template: str = "",
     log: Callable[[str], None] | None = None,
 ) -> int:
     """测试计划开始前向计划勾选的渠道发送通知。"""
-    def _log(line: str) -> None:
-        if log:
-            log(f"[NOTIFY] {line}")
-
-    wanted = [name for name in (channel_names or []) if name]
-    if not wanted:
-        _log("计划未勾选通知渠道，跳过测试开始通知")
-        return 0
-
-    by_name = {channel.name: channel for channel in notify_store.get_channels()}
-    channels = []
-    for name in wanted:
-        channel = by_name.get(name)
-        if channel is None:
-            _log(f"计划勾选的通知渠道「{name}」不存在，跳过测试开始通知")
-            continue
-        if not channel.enabled:
-            _log(f"通知渠道「{name}」已停用，跳过测试开始通知")
-            continue
-        channels.append(channel)
-    if not channels:
-        return 0
-
-    context = build_start_context(run)
-    sent = 0
-    for channel in channels:
-        name = channel.name or channel.channel_type
-        try:
-            text = render_template(template, context)
-            notifiers.create_notifier(channel).send(channel, text)
-        except (template_engine.TemplateError, notifiers.NotifyError) as ex:
-            _log(f"渠道「{name}」测试开始通知发送失败: {ex}")
-            continue
-        except Exception as ex:
-            logger.exception("测试开始通知渠道 %s 发送异常", name)
-            _log(
-                f"渠道「{name}」测试开始通知发送异常:"
-                f" {type(ex).__name__}: {ex}"
-            )
-            continue
-        sent += 1
-        _log(f"渠道「{name}」测试开始通知发送成功")
-    return sent
+    return _dispatch(
+        channel_ids,
+        build_start_context(run),
+        template,
+        log or (lambda line: None),
+        label="测试开始通知",
+    )
 
 
 def notify_run(
     run: PlanRun,
-    channel_names: list[str] | None = None,
+    channel_ids: list[str] | None = None,
     template: str = "",
     log: Callable[[str], None] | None = None,
 ) -> int:
-    """计划运行结束后按计划勾选的渠道发送通知，返回成功发送的渠道数。
-
-    :param channel_names: 计划勾选的通知渠道名（可多选）；为空则不发送。
-    :param template: 测试计划配置的汇总模板。
-    逐渠道容错：单个渠道失败只记日志，不影响其它渠道与测试流程。
-    """
-    def _log(line: str) -> None:
-        if log:
-            log(f"[NOTIFY] {line}")
-
-    wanted = [n for n in (channel_names or []) if n]
-    if not wanted:
-        _log("计划未勾选通知渠道，跳过通知")
-        return 0
-
-    by_name = {c.name: c for c in notify_store.get_channels()}
-    channels = []
-    for name in wanted:
-        channel = by_name.get(name)
-        if channel is None:
-            _log(f"计划勾选的通知渠道「{name}」不存在，跳过")
-            continue
-        if not channel.enabled:
-            _log(f"通知渠道「{name}」已停用，跳过")
-            continue
-        channels.append(channel)
-    if not channels:
-        return 0
-
+    """计划运行结束后按计划勾选的渠道发送通知，返回成功发送的渠道数。"""
     context = build_context(run)
     if not context.get("finished_at"):
         context["finished_at"] = datetime.now().isoformat(timespec="seconds")
-
-    sent = 0
-    for channel in channels:
-        name = channel.name or channel.channel_type
-        try:
-            text = render_template(template, context)
-            notifiers.create_notifier(channel).send(channel, text)
-        except (template_engine.TemplateError, notifiers.NotifyError) as ex:
-            _log(f"渠道「{name}」发送失败: {ex}")
-            continue
-        except Exception as ex:  # 通知链路任何异常都不允许中断测试
-            logger.exception("通知渠道 %s 发送异常", name)
-            _log(f"渠道「{name}」发送异常: {type(ex).__name__}: {ex}")
-            continue
-        sent += 1
-        _log(f"渠道「{name}」发送成功")
-    return sent
+    return _dispatch(
+        channel_ids,
+        context,
+        template,
+        log or (lambda line: None),
+        label="通知",
+    )
 
 
 def notify_task(
     run: PlanRun,
     task_result: TaskResult,
-    channel_names: list[str] | None = None,
+    channel_ids: list[str] | None = None,
     template: str = "",
     log: Callable[[str], None] | None = None,
 ) -> int:
     """测试任务结束后向计划勾选的渠道发送逐任务通知。"""
-    def _log(line: str) -> None:
-        if log:
-            log(f"[NOTIFY] {line}")
-
-    wanted = [name for name in (channel_names or []) if name]
-    if not wanted:
-        _log("计划未勾选通知渠道，跳过任务通知")
-        return 0
-
-    by_name = {channel.name: channel for channel in notify_store.get_channels()}
-    channels = []
-    for name in wanted:
-        channel = by_name.get(name)
-        if channel is None:
-            _log(f"计划勾选的通知渠道「{name}」不存在，跳过任务通知")
-            continue
-        if not channel.enabled:
-            _log(f"通知渠道「{name}」已停用，跳过任务通知")
-            continue
-        channels.append(channel)
-    if not channels:
-        return 0
-
-    context = build_task_context(run, task_result)
-    sent = 0
-    for channel in channels:
-        name = channel.name or channel.channel_type
-        try:
-            text = render_template(template, context)
-            notifiers.create_notifier(channel).send(channel, text)
-        except (template_engine.TemplateError, notifiers.NotifyError) as ex:
-            _log(f"任务「{task_result.name}」渠道「{name}」发送失败: {ex}")
-            continue
-        except Exception as ex:
-            logger.exception("任务通知渠道 %s 发送异常", name)
-            _log(
-                f"任务「{task_result.name}」渠道「{name}」发送异常:"
-                f" {type(ex).__name__}: {ex}"
-            )
-            continue
-        sent += 1
-        _log(f"任务「{task_result.name}」渠道「{name}」发送成功")
-    return sent
+    return _dispatch(
+        channel_ids,
+        build_task_context(run, task_result),
+        template,
+        log or (lambda line: None),
+        label="任务通知",
+        prefix=f"任务「{task_result.name}」",
+    )

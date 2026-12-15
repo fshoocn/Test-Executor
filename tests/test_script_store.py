@@ -60,13 +60,14 @@ def test_store_persists_across_reload(tmp_path, monkeypatch):
         )
 
     fresh()
-    script_store.add_script(_sample_script())
-    script_store.update_script(0, _sample_script())
+    script = _sample_script()
+    script_store.add_script(script)
+    script_store.update_script(0, script)
     assert [s.name for s in script_store.get_scripts()] == ["smoke"]
 
     # 模拟应用重启：全新实例应从磁盘恢复
     fresh()
-    assert script_store.get_scripts() == [_sample_script()]
+    assert script_store.get_scripts() == [script]
 
     script_store.delete_script(0)
     fresh()
@@ -103,14 +104,14 @@ def test_saving_import_updates_matching_path_and_preserves_metadata(
     index = script_store.save_imported_script(imported)
 
     assert index == 0
-    assert script_store.get_scripts() == [
-        Script(
-            name=existing.name,
-            description=existing.description,
-            path=existing.path,
-            cases=imported.cases,
-        )
-    ]
+    saved = script_store.get_scripts()[0]
+    assert saved.id == existing.id
+    assert (saved.name, saved.description, saved.path) == (
+        existing.name,
+        existing.description,
+        existing.path,
+    )
+    assert saved.cases == imported.cases
 
 
 def test_saving_import_refreshes_options(tmp_path, monkeypatch):
@@ -158,12 +159,12 @@ def test_delete_script_cascades_tasks_and_plans(tmp_path, monkeypatch):
 
     script = _sample_script()  # name="smoke", path=tests/smoke
     script_store.add_script(script)
-    task_store.add_task(
-        Task(name="T-ref", script_name="smoke", script_path=str(script.path))
-    )
-    task_store.add_task(Task(name="T-other", script_name="other", script_path="x"))
-    plan_store.add_plan(TestPlan(name="P-ref", task_names=["T-ref", "T-other"]))
-    plan_store.add_plan(TestPlan(name="P-free", task_names=["T-other"]))
+    t_ref = Task(name="T-ref", script_id=script.id, script_name="smoke", script_path=str(script.path))
+    t_other = Task(name="T-other", script_name="other", script_path="x")
+    task_store.add_task(t_ref)
+    task_store.add_task(t_other)
+    plan_store.add_plan(TestPlan(name="P-ref", task_ids=[t_ref.id, t_other.id]))
+    plan_store.add_plan(TestPlan(name="P-free", task_ids=[t_other.id]))
 
     # 预览：引用脚本的任务 + 包含这些任务的计划
     ref_tasks, ref_plans = script_store.find_references(0)
@@ -197,7 +198,7 @@ def test_rename_script_updates_task_references(tmp_path, monkeypatch):
     script = _sample_script()  # name="smoke", path=tests/smoke
     script_store.add_script(script)
     task_store.add_task(
-        Task(name="T-ref", script_name="smoke", script_path=str(script.path))
+        Task(name="T-ref", script_id=script.id, script_name="smoke", script_path=str(script.path))
     )
     task_store.add_task(Task(name="T-other", script_name="other", script_path="x"))
 

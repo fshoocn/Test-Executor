@@ -3,14 +3,19 @@
 pytest 选项可从脚本目录的 ``pytest --help`` 自动发现。"""
 
 import asyncio
-import fnmatch
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
 import flet as ft
 
-from models import CaseSet, ParamKind, ParamSource, Task, TaskParam
-from services import app_log, pytest_options, script_importers, script_store, task_store
+from models import ParamKind, ParamSource, Task, TaskParam
+from services import app_log, pytest_options, script_store, task_store
+from services.case_filter import (
+    CaseItem,
+    filter_cases,
+    is_canoe_script,
+    iter_cases,
+)
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     PARAM_KIND_OPTIONS,
@@ -56,162 +61,9 @@ _COL_PARAM_WIDTH = 180
 _COL_ACTION_WIDTH = 150
 
 
-@dataclass
-class CaseItem:
-    """一条用例在筛选视图中的数据。"""
-
-    key: str  # "文件/类/用例名"
-    name: str  # 用例名
-    sets: str  # 所属测试集合路径，如 "test_login.py/TestLogout"
-    description: str  # 测试描述
-    tags: list[str]  # 标签
-    set_paths: tuple[str, ...] = ()  # 所属各级测试集合路径（含祖先，自根至叶）
-
-
-def _iter_cases(
-    cases, prefix: str = "", set_path: str = "", set_chain: tuple[str, ...] = ()
-) -> list[CaseItem]:
-    """把脚本的用例树摊平为筛选视图数据列表。"""
-    items: list[CaseItem] = []
-    for case in cases:
-        if isinstance(case, CaseSet):
-            title = case.title or case.name
-            path = f"{set_path}/{title}" if set_path else title
-            items.extend(
-                _iter_cases(
-                    case.cases,
-                    prefix=f"{prefix}{title}/",
-                    set_path=path,
-                    set_chain=(*set_chain, path),
-                )
-            )
-        else:
-            items.append(
-                CaseItem(
-                    key=f"{prefix}{case.name}",
-                    name=case.name,
-                    sets=set_path,
-                    description=case.description,
-                    tags=list(case.tags),
-                    set_paths=tuple(set_chain),
-                )
-            )
-    return items
-
-
-def _term_match(pattern: str, text: str) -> bool:
-    """通用匹配：含 ``*``/``?`` 时按通配符（自动包裹 ``*``），否则不区分大小写子串匹配。"""
-    pattern = (pattern or "").lower()
-    if not pattern:
-        return True
-    text = (text or "").lower()
-    if "*" in pattern or "?" in pattern:
-        return fnmatch.fnmatchcase(text, f"*{pattern}*")
-    return pattern in text
-
-
-def _match_tags(pattern: str, tags: list[str]) -> bool:
-    """标签匹配：含 ``*``/``?`` 时按通配符，否则子串匹配。"""
-    pattern = (pattern or "").lower()
-    if not pattern:
-        return True
-    if "*" in pattern or "?" in pattern:
-        return any(fnmatch.fnmatchcase(t.lower(), pattern) for t in tags)
-    return any(pattern in t.lower() for t in tags)
-
-
-def _match_set(set_filter: str, item_sets: str) -> bool:
-    """测试集合下拉筛选：精确命中所选集合，且自动包含其子集合（层级包含）。
-
-    含 ``*``/``?`` 时退化为通配符匹配。
-    """
-    pattern = (set_filter or "").lower()
-    if not pattern:
-        return True
-    text = (item_sets or "").lower()
-    if "*" in pattern or "?" in pattern:
-        return fnmatch.fnmatchcase(text, f"*{pattern}*")
-    return text == pattern or text.startswith(pattern + "/")
-
-
-def _match_filter(query: str, item: CaseItem) -> bool:
-    """用例筛选：空格分隔多个条件，条件之间是“与”关系，可自由组合。
-
-    - ``name:xxx``：按用例名过滤；
-    - ``set:xxx``：按测试集合（文件/类）过滤；
-    - ``desc:xxx``：按测试描述过滤；
-    - ``tag:xxx`` / ``@xxx``：按标签过滤；
-    - 不带前缀的条件：对 "文件/类/用例名" 全路径过滤。
-
-    所有条件都支持 ``*``/``?`` 通配符（如 ``set:test_*.py``、``desc:*登录*``），
-    不含通配符时不区分大小写子串匹配。
-    """
-    terms = (query or "").split()
-    if not terms:
-        return True
-    for term in terms:
-        lower = term.lower()
-        if lower.startswith("tag:"):
-            ok = _match_tags(lower[4:], item.tags)
-        elif lower.startswith("@") and len(lower) > 1:
-            ok = _match_tags(lower[1:], item.tags)
-        elif lower.startswith("name:"):
-            ok = _term_match(lower[5:], item.name)
-        elif lower.startswith("set:"):
-            ok = _term_match(lower[4:], item.sets)
-        elif lower.startswith("desc:"):
-            ok = _term_match(lower[5:], item.description)
-        else:
-            ok = _term_match(lower, item.key)
-        if not ok:
-            return False
-    return True
-
-
-def _filter_cases(
-    case_items: list[CaseItem], filters: dict
-) -> tuple[list[CaseItem], list[str], list[str]]:
-    """应用筛选条件，返回（可见用例, 标签选项, 集合选项）。
-
-    标签/集合选项按分面搜索语义：分别基于除自身外其他条件（用例名/集合/
-    描述/标签）的命中结果实时更新，并保留当前已选中的值以免下拉框丢失选择。
-    集合选项包含命中用例所属的各级祖先集合。
-    """
-    case_q = filters.get("case", "")
-    set_f = filters.get("set", "")
-    desc_q = filters.get("desc", "")
-    tag = filters.get("tag", "")
-
-    def base_for(exclude: str) -> list[CaseItem]:
-        return [
-            it
-            for it in case_items
-            if (exclude == "case" or _match_filter(case_q, it))
-            and (exclude == "set" or _match_set(set_f, it.sets))
-            and (exclude == "desc" or _term_match(desc_q, it.description))
-            and (exclude == "tag" or not tag or tag in it.tags)
-        ]
-
-    visible = base_for("")
-
-    tags = sorted({t for it in base_for("tag") for t in it.tags})
-    if tag and tag not in tags:
-        tags.append(tag)
-        tags.sort()
-
-    set_options: set[str] = set()
-    for it in base_for("set"):
-        set_options.update(it.set_paths or ((it.sets,) if it.sets else ()))
-    if set_f:
-        set_options.add(set_f)
-
-    return visible, tags, sorted(set_options)
-
-
 def _find_script_index(scripts, task: Task) -> int | None:
     for i, s in enumerate(scripts):
-        path = str(s.path) if s.path is not None else ""
-        if path == task.script_path and s.name == task.script_name:
+        if s.id == task.script_id:
             return i
     return None
 
@@ -289,11 +141,6 @@ def _param_row(i, p: TaskParam, cb):
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
-
-def _is_canoe_script(script_path: str) -> bool:
-    """脚本路径是否为 CANoe 工程（由 CANoe 导入器的扩展名判定）。"""
-    canoe = script_importers.find("canoe")
-    return canoe is not None and Path(script_path).suffix.lower().removeprefix(".") in canoe.extensions
 
 
 def _option_add_row(draft, discovered, discovering, cb):
@@ -473,7 +320,7 @@ def _task_form(
             ),
             case_box,
             section_title("执行参数（默认值；测试计划中可覆盖）"),
-            *([] if _is_canoe_script(draft.script_path) else [_option_add_row(draft, discovered, discovering, cb)]),
+            *([] if is_canoe_script(draft.script_path) else [_option_add_row(draft, discovered, discovering, cb)]),
             *param_rows,
             btn("添加环境变量", cb["param_add"]),
             ft.Row(
@@ -511,11 +358,11 @@ def TaskView():
     if draft is not None:
         idx = _find_script_index(scripts, draft)
         if idx is not None:
-            case_items = _iter_cases(scripts[idx].cases)
+            case_items = iter_cases(scripts[idx].cases)
             stored = scripts[idx].options
             script_options = list(stored) if stored is not None else list(discovered)
     all_case_keys = [it.key for it in case_items]
-    visible_items, all_tags, all_sets = _filter_cases(
+    visible_items, all_tags, all_sets = filter_cases(
         case_items,
         {"case": case_query, "set": set_filter, "desc": desc_query, "tag": tag_filter},
     )
@@ -530,7 +377,7 @@ def TaskView():
         folder = str(s.path) if s.path is not None else ""
         if s.options is not None or not folder or not Path(folder).is_dir():
             return
-        if _is_canoe_script(folder):
+        if is_canoe_script(folder):
             return
         set_discovering(True)
         try:
@@ -579,7 +426,7 @@ def TaskView():
 
     def on_save(e):
         # 必填校验：任务名与脚本
-        if not draft.name.strip() or not draft.script_path.strip():
+        if not draft.name.strip() or not draft.script_id:
             set_show_errors(True)  # 必填项未填写：显示错误提示
             return
         # 执行超时：留空=不限制，填秒数则限时，必须为非负整数
@@ -654,6 +501,7 @@ def TaskView():
         set_draft(
             replace(
                 draft,
+                script_id=s.id,
                 script_name=s.name,
                 script_path=str(s.path) if s.path is not None else "",
                 case_keys=[],

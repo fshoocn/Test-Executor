@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from models import TestPlan
 from services import paths
 from services.json_store import JsonListStore
@@ -21,6 +23,12 @@ def get_plans() -> list[TestPlan]:
     return _store.list()
 
 
+def find_plan_by_id(plan_id: str) -> TestPlan | None:
+    """按稳定 id 查找计划。"""
+    index = _store.find_index(lambda p: p.id == plan_id)
+    return _store.get(index) if index is not None else None
+
+
 def add_plan(plan: TestPlan) -> None:
     """追加一个测试计划并保存。"""
     _store.add(plan)
@@ -34,3 +42,13 @@ def update_plan(index: int, plan: TestPlan) -> None:
 def delete_plan(index: int) -> None:
     """删除指定位置的测试计划并保存。"""
     _store.delete(index)
+
+
+def mutate_plans(mutator: Callable[[TestPlan], bool]) -> list[str]:
+    """对每个计划应用 ``mutator``，返回 True 的保存并返回其名称列表。"""
+    affected: list[str] = []
+    for index, plan in enumerate(_store.list()):
+        if mutator(plan):
+            _store.update(index, plan)
+            affected.append(plan.name)
+    return affected

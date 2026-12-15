@@ -2,6 +2,7 @@
 
 同一计划中相同参数（同来源同名字）只保留一份值，计划内所有任务共享，
 因此只需填写一次；计划中填写的值覆盖任务中的默认值。
+任务按稳定 id 引用，改名不影响计划。
 """
 
 from __future__ import annotations
@@ -13,34 +14,34 @@ from models import Task, TaskParam, TestPlan
 
 def plan_tasks(plan: TestPlan, all_tasks: list[Task]) -> list[Task]:
     """按计划中的执行顺序返回任务，不按任务列表的存储顺序。"""
-    by_name = {task.name: task for task in all_tasks}
-    return [by_name[name] for name in plan.task_names if name in by_name]
+    by_id = {task.id: task for task in all_tasks}
+    return [by_id[tid] for tid in plan.task_ids if tid in by_id]
 
 
-def move_task_by_offset(task_names: list[str], name: str, offset: int) -> list[str]:
+def move_task_by_offset(task_ids: list[str], task_id: str, offset: int) -> list[str]:
     """把任务在计划中上移或下移一个位置，越界时保持原顺序。"""
-    names = list(task_names)
+    ids = list(task_ids)
     try:
-        index = names.index(name)
+        index = ids.index(task_id)
     except ValueError:
-        return names
+        return ids
     target = index + offset
-    if target < 0 or target >= len(names):
-        return names
-    names.pop(index)
-    names.insert(target, name)
-    return names
+    if target < 0 or target >= len(ids):
+        return ids
+    ids.pop(index)
+    ids.insert(target, task_id)
+    return ids
 
 
-def move_task_to_target(task_names: list[str], source: str, target: str) -> list[str]:
+def move_task_to_target(task_ids: list[str], source: str, target: str) -> list[str]:
     """拖拽排序：把 source 放到 target 当前位置（用于卡片间拖放）。"""
-    names = list(task_names)
-    if source not in names or target not in names or source == target:
-        return names
-    names.remove(source)
-    target_index = names.index(target)
-    names.insert(target_index, source)
-    return names
+    ids = list(task_ids)
+    if source not in ids or target not in ids or source == target:
+        return ids
+    ids.remove(source)
+    target_index = ids.index(target)
+    ids.insert(target_index, source)
+    return ids
 
 
 def task_defaults(tasks: list[Task]) -> dict[tuple[str, str], TaskParam]:
@@ -76,7 +77,7 @@ def param_id(p: TaskParam) -> str:
 def task_run_params(plan: TestPlan, task: Task) -> list[TaskParam]:
     """单个任务实际执行的参数，按优先级取值：单任务覆盖 > 计划批量值 > 任务默认值。"""
     shared = {p.key: p.value for p in plan.params if p.name}
-    overrides = plan.overrides.get(task.name, {})
+    overrides = plan.overrides.get(task.id, {})
     result = []
     for key, default in task_defaults([task]).items():
         value = shared.get(key, default.value)

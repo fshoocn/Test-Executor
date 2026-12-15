@@ -1,6 +1,5 @@
 """测试计划实体、持久化与环境变量合并的测试。"""
 
-from pathlib import Path
 
 from models import (
     FailureAction,
@@ -19,20 +18,20 @@ def _sample_plan() -> TestPlan:
     return TestPlan(
         name="冒烟计划",
         description="一轮冒烟测试",
-        task_names=["登录测试", "支付测试"],
-        notify_channels=["飞书告警群"],
+        task_ids=["task-login", "task-pay"],
+        notify_channel_ids=["channel-feishu"],
         params=[
             TaskParam(name="BASE_URL", value="http://127.0.0.1"),
             TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true"),
         ],
-        task_failure={"登录测试": FailureAction.CONTINUE},
+        task_failure={"task-login": FailureAction.CONTINUE},
     )
 
 
 def test_per_task_failure_action():
     """失败处理按任务独立设置；未设置默认停止。"""
     plan = TestPlan(
-        task_names=["A", "B"], task_failure={"A": FailureAction.CONTINUE}
+        task_ids=["A", "B"], task_failure={"A": FailureAction.CONTINUE}
     )
     assert plan.failure_action("A") == FailureAction.CONTINUE
     assert not plan.needs_failure_action("B")
@@ -45,8 +44,8 @@ def test_per_task_failure_action():
     bad = TestPlan.from_dict({
         "name": "P",
         "description": "",
-        "task_names": [],
-        "notify_channels": [],
+        "task_ids": [],
+        "notify_channel_ids": [],
         "notify_modes": ["plan_end"],
         "start_template": "开始模板",
         "plan_template": "汇总模板",
@@ -58,10 +57,21 @@ def test_per_task_failure_action():
     assert bad.failure_action("A") == FailureAction.STOP
 
 
+def test_plan_from_dict_tolerates_missing_fields():
+    """旧存档缺字段时用默认值补齐，不得抛 KeyError 导致整个计划列表被清空。"""
+    plan = TestPlan.from_dict({"name": "旧计划"})
+    assert plan.name == "旧计划"
+    assert plan.task_ids == []
+    assert plan.notify_channel_ids == []
+    assert plan.notify_modes == [NotificationMode.PLAN_END]
+    assert plan.start_template and plan.plan_template and plan.task_template
+    assert plan.id
+
+
 def test_failure_policy_is_removed_for_last_and_single_task():
     """末任务和只有一个任务时不保留失败处理策略。"""
     last = TestPlan(
-        task_names=["A", "B"],
+        task_ids=["A", "B"],
         task_failure={
             "A": FailureAction.CONTINUE,
             "B": FailureAction.CONTINUE,
@@ -71,7 +81,7 @@ def test_failure_policy_is_removed_for_last_and_single_task():
     assert "B" not in last.to_dict()["task_failure"]
 
     single = TestPlan(
-        task_names=["A"],
+        task_ids=["A"],
         task_failure={"A": FailureAction.CONTINUE},
     )
     assert single.normalized_task_failure() == {}
@@ -81,15 +91,15 @@ def test_failure_policy_is_removed_for_last_and_single_task():
 def test_plan_round_trip():
     plan = _sample_plan()
     assert TestPlan.from_dict(plan.to_dict()) == plan
-    assert plan.notify_channels == ["飞书告警群"]
+    assert plan.notify_channel_ids == ["channel-feishu"]
 
 
 def test_notification_mode_and_templates_round_trip():
     """新通知模式与计划模板在存档中往返，并保留逐任务模板。"""
     plan = TestPlan(
         name="分段通知计划",
-        task_names=["A", "B"],
-        notify_channels=["飞书"],
+        task_ids=["A", "B"],
+        notify_channel_ids=["飞书"],
         notify_modes=[
             NotificationMode.PLAN_START,
             NotificationMode.TASK_END,
@@ -122,12 +132,13 @@ def test_plan_store_persists_across_reload(tmp_path, monkeypatch):
         )
 
     fresh()
-    plan_store.add_plan(_sample_plan())
-    plan_store.update_plan(0, _sample_plan())
+    plan = _sample_plan()
+    plan_store.add_plan(plan)
+    plan_store.update_plan(0, plan)
 
     # 模拟应用重启
     fresh()
-    assert plan_store.get_plans() == [_sample_plan()]
+    assert plan_store.get_plans() == [plan]
 
     plan_store.delete_plan(0)
     fresh()
@@ -150,7 +161,7 @@ def test_same_param_filled_once_and_shared():
             TaskParam(name="ORDER"),
         ],
     )
-    plan = TestPlan(name="P", task_names=["登录测试", "支付测试"])
+    plan = TestPlan(name="P", task_ids=[t1.id, t2.id])
     params = plan_service.plan_params(plan, [t1, t2])
     names = [p.name for p in params]
     assert names.count("BASE_URL") == 1  # 同名只一条
@@ -166,7 +177,7 @@ def test_same_param_filled_once_and_shared():
 def test_plan_only_includes_task_params():
     """计划的参数只来自任务：手工/未命名参数不纳入。"""
     plan = TestPlan(
-        task_names=[],
+        task_ids=[],
         params=[
             TaskParam(name="NEW", value="v"),
             TaskParam(),
@@ -180,7 +191,7 @@ def test_plan_tasks_follow_execution_order_and_reorder_helpers():
     a = Task(name="A")
     b = Task(name="B")
     c = Task(name="C")
-    plan = TestPlan(task_names=["C", "A", "B"])
+    plan = TestPlan(task_ids=[c.id, a.id, b.id])
 
     assert [task.name for task in plan_service.plan_tasks(plan, [a, b, c])] == [
         "C",
@@ -213,10 +224,11 @@ def test_notification_templates_visible_only_with_selected_channels():
     assert not notification_templates_visible(plan, [])
     assert not notification_templates_visible(plan, [NotificationChannel(name="飞书")])
 
-    plan.notify_channels = ["飞书"]
+    feishu = NotificationChannel(name="飞书")
+    plan.notify_channel_ids = [feishu.id]
     assert notification_templates_visible(
         plan,
-        [NotificationChannel(name="飞书"), NotificationChannel(name="企微")],
+        [feishu, NotificationChannel(name="企微")],
     )
 
 
@@ -278,7 +290,7 @@ def test_plan_value_overrides_task_default_and_keeps_kind():
         ],
     )
     plan = TestPlan(
-        task_names=["T"],
+        task_ids=[task.id],
         params=[
             TaskParam(name="MODE", value="new"),
             TaskParam(name="--nofarm", source=ParamSource.OPTION, value="true"),
@@ -299,7 +311,7 @@ def test_env_and_option_with_same_name_do_not_merge():
             TaskParam(name="X", source=ParamSource.OPTION, value="opt"),
         ],
     )
-    merged = plan_service.plan_params(TestPlan(task_names=["T"]), [task])
+    merged = plan_service.plan_params(TestPlan(task_ids=[task.id]), [task])
     assert [(p.source, p.value) for p in merged] == [
         (ParamSource.ENV, "env"),
         (ParamSource.OPTION, "opt"),
@@ -318,18 +330,18 @@ def test_task_run_params_precedence():
     b = Task(name="B", params=[TaskParam(name="BASE_URL", value="http://default")])
     plan = TestPlan(
         name="P",
-        task_names=["A", "B"],
+        task_ids=[a.id, b.id],
         params=[TaskParam(name="BASE_URL", value="http://batch")],
-        overrides={"A": {"env:BASE_URL": "http://a"}},
+        overrides={a.id: {"env:BASE_URL": "http://a"}},
     )
     run_a = {p.name: p.value for p in plan_service.task_run_params(plan, a)}
     run_b = {p.name: p.value for p in plan_service.task_run_params(plan, b)}
     assert run_a == {"BASE_URL": "http://a", "--mode": "slow"}
     assert run_b == {"BASE_URL": "http://batch"}  # B 没有覆盖，沿用批量值
 
-    plan.overrides = {"A": {"env:BASE_URL": ""}}  # 留空 = 沿用批量值
+    plan.overrides = {a.id: {"env:BASE_URL": ""}}  # 留空 = 沿用批量值
     assert plan_service.task_run_params(plan, a)[0].value == "http://batch"
 
     # 覆盖随计划往返序列化保留
-    plan.overrides = {"A": {"env:BASE_URL": "http://a"}}
+    plan.overrides = {a.id: {"env:BASE_URL": "http://a"}}
     assert TestPlan.from_dict(plan.to_dict()) == plan

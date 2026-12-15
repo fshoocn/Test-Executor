@@ -62,6 +62,13 @@ def TestView():
         sub_ref.current = lambda: set_tick(lambda prev: prev + 1)
         run_store.subscribe(sub_ref.current)
 
+    def _cleanup():
+        if sub_ref.current is not None:
+            run_store.unsubscribe(sub_ref.current)
+            sub_ref.current = None
+
+    ft.use_effect(_cleanup, [])
+
     run = run_store.get_current()
 
     def on_stop(e):

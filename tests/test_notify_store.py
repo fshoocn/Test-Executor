@@ -36,22 +36,24 @@ def test_add_channel_rejects_duplicate_names():
         notify_store.add_channel(_channel())
 
 
-def test_rename_channel_updates_plan_references():
-    """渠道改名同步更新计划的通知渠道引用。"""
-    notify_store.add_channel(_channel())
-    plan_store.add_plan(TestPlan(name="P1", notify_channels=["飞书群", "其他渠道"]))
+def test_rename_channel_keeps_plan_reference():
+    """渠道改名不影响计划引用（按稳定 id 引用）。"""
+    channel = _channel()
+    notify_store.add_channel(channel)
+    plan_store.add_plan(TestPlan(name="P1", notify_channel_ids=[channel.id, "其他渠道"]))
 
-    notify_store.update_channel(0, replace(_channel(), name="飞书群V2"))
+    notify_store.update_channel(0, replace(channel, name="飞书群V2"))
 
     plan = plan_store.get_plans()[0]
-    assert plan.notify_channels == ["飞书群V2", "其他渠道"]
+    assert plan.notify_channel_ids == [channel.id, "其他渠道"]
 
 
 def test_delete_channel_with_refs_removes_plan_references():
     """删除渠道被计划引用时：从计划中移除（计划保留），返回受影响计划名。"""
-    notify_store.add_channel(_channel())
-    plan_store.add_plan(TestPlan(name="P1", notify_channels=["飞书群"]))
-    plan_store.add_plan(TestPlan(name="P2", notify_channels=["其他渠道"]))
+    channel = _channel()
+    notify_store.add_channel(channel)
+    plan_store.add_plan(TestPlan(name="P1", notify_channel_ids=[channel.id]))
+    plan_store.add_plan(TestPlan(name="P2", notify_channel_ids=["其他渠道"]))
 
     assert notify_store.find_channel_references(0) == ["P1"]
     affected = notify_store.delete_channel_with_refs(0)
@@ -59,8 +61,8 @@ def test_delete_channel_with_refs_removes_plan_references():
     assert affected == ["P1"]
     assert notify_store.get_channels() == []
     p1, p2 = plan_store.get_plans()
-    assert p1.notify_channels == []
-    assert p2.notify_channels == ["其他渠道"]
+    assert p1.notify_channel_ids == []
+    assert p2.notify_channel_ids == ["其他渠道"]
 
 
 def test_webhook_not_plaintext_on_disk(tmp_path):

@@ -3,8 +3,8 @@
 所有页面都通过本模块读写任务数据（:func:`get_tasks` 等），
 修改会自动保存到 JSON 文件，应用重启后自动恢复。
 
-任务名在存储层保证唯一（计划按名字引用任务，重名会互相覆盖）；
-任务改名/删除时同步维护计划中的引用，避免计划悄悄失效。
+任务名在存储层保证唯一；计划按稳定 id 引用任务，任务改名不影响引用，
+删除任务时同步清理计划中的引用。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 from models import Task
 from services import paths, plan_store
 from services.json_store import JsonListStore
+from services.store_utils import ensure_unique_name
 
 DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "tasks.json"
@@ -24,11 +25,20 @@ def get_tasks() -> list[Task]:
     return _store.list()
 
 
+def find_task_by_id(task_id: str) -> Task | None:
+    """按稳定 id 查找任务。"""
+    index = _store.find_index(lambda t: t.id == task_id)
+    return _store.get(index) if index is not None else None
+
+
 def _check_unique_name(name: str, exclude_index: int | None = None) -> None:
-    """任务名查重（计划按名字引用任务），重名抛 :class:`ValueError`。"""
-    for i, t in enumerate(_store.list()):
-        if i != exclude_index and t.name == name:
-            raise ValueError(f"任务名已存在：{name}（任务名必须唯一，计划按名字引用任务）")
+    ensure_unique_name(
+        _store.list(),
+        name,
+        exclude_index,
+        label="任务名",
+        reason="计划按 id 引用任务",
+    )
 
 
 def add_task(task: Task) -> None:
@@ -38,17 +48,9 @@ def add_task(task: Task) -> None:
 
 
 def update_task(index: int, task: Task) -> None:
-    """替换指定位置的任务并保存；任务名重复时抛 :class:`ValueError`。
-
-    任务改名时同步更新引用它的计划（task_names/失败策略/参数覆盖）。
-    """
+    """替换指定位置的任务并保存；任务名重复时抛 :class:`ValueError`。"""
     _check_unique_name(task.name, exclude_index=index)
-    old_name = _store.get(index).name
     _store.update(index, task)
-    if old_name != task.name:
-        for i, plan in enumerate(plan_store.get_plans()):
-            if plan.rename_task(old_name, task.name):
-                plan_store.update_plan(i, plan)
 
 
 def delete_task(index: int) -> None:
@@ -58,8 +60,8 @@ def delete_task(index: int) -> None:
 
 def find_task_references(index: int) -> list[str]:
     """返回引用指定任务的计划名列表（供删除前预览）。"""
-    name = _store.get(index).name
-    return [p.name for p in plan_store.get_plans() if name in p.task_names]
+    task_id = _store.get(index).id
+    return [p.name for p in plan_store.get_plans() if task_id in p.task_ids]
 
 
 def delete_task_with_refs(index: int) -> list[str]:
@@ -67,11 +69,7 @@ def delete_task_with_refs(index: int) -> list[str]:
 
     返回受影响的计划名列表；计划中的失败策略与参数覆盖同步清理。
     """
-    name = _store.get(index).name
-    affected: list[str] = []
-    for i, plan in enumerate(plan_store.get_plans()):
-        if plan.drop_task(name):
-            plan_store.update_plan(i, plan)
-            affected.append(plan.name)
+    task_id = _store.get(index).id
+    affected = plan_store.mutate_plans(lambda plan: plan.drop_task(task_id))
     _store.delete(index)
     return affected
