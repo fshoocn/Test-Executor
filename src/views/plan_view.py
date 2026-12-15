@@ -975,6 +975,7 @@ def PlanView():
     def apply_task_ids(ids, policies=None):
         ids = list(dict.fromkeys(ids))
         policies = dict(draft.task_failure if policies is None else policies)
+        previous_tasks = plan_service.plan_tasks(draft, tasks)  # 勾选变化前的任务集合
         new_draft = replace(draft, task_ids=ids, task_failure=policies)
         new_draft.task_failure = new_draft.normalized_task_failure()
         selected = set(ids)
@@ -983,6 +984,7 @@ def PlanView():
             params=plan_service.batch_params(
                 new_draft,
                 plan_service.plan_tasks(new_draft, tasks),
+                previous_tasks,
             ),
             overrides={
                 tid: values

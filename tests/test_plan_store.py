@@ -464,6 +464,39 @@ def test_remove_batch_preserves_existing_task_overrides():
     assert plan_service.task_run_params(removed, b)[0].value == "http://x"
 
 
+def test_task_selection_change_updates_batch_params():
+    """勾选任务变化时批量值跟随更新：自动共享的参数在默认值变得不一致后
+    自动退出批量值（改为各任务单独设置），显式改过的值保持不变。"""
+    a = Task(
+        name="A",
+        params=[TaskParam(name="BASE", value="http://x"), TaskParam(name="MODE", value="fast")],
+    )
+    b = Task(
+        name="B",
+        params=[TaskParam(name="BASE", value="http://x"), TaskParam(name="MODE", value="slow")],
+    )
+
+    # 初始只有 A：BASE/MODE 都是自动共享并预填
+    plan = TestPlan(task_ids=[a.id])
+    plan.params = plan_service.batch_params(plan, [a])
+    assert [p.name for p in plan.params] == ["BASE", "MODE"]
+
+    # 勾选 B 后：MODE 默认值不一致 → 自动退出批量值；BASE 仍共享
+    after = replace(plan, task_ids=[a.id, b.id])
+    rows = plan_service.batch_params(after, [a, b], [a])
+    assert [p.name for p in rows] == ["BASE"]
+
+    # 用户显式填写过的值不因任务变化被丢弃
+    pinned = replace(after, params=[TaskParam(name="MODE", value="turbo")])
+    rows = plan_service.batch_params(pinned, [a, b], [a])
+    assert {p.name: p.value for p in rows}["MODE"] == "turbo"
+
+    # 再取消 B：默认值恢复一致 → MODE 自动回到批量值
+    back = replace(plan, task_ids=[a.id])
+    rows = plan_service.batch_params(back, [a], [a, b])
+    assert {p.name: p.value for p in rows}["MODE"] == "fast"
+
+
 def test_task_run_params_membership_precedence():
     """不在批量值中的参数直接使用任务默认值（单任务区默认填入该值）；
     批量值留空沿用各自默认值；单任务覆盖始终最高。"""

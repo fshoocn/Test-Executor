@@ -117,7 +117,9 @@ def _removed_param_ids(plan: TestPlan) -> set[str]:
     return set(plan.removed_param_ids) | overridden
 
 
-def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
+def batch_params(
+    plan: TestPlan, tasks: list[Task], previous_tasks: list[Task] | None = None
+) -> list[TaskParam]:
     """计划的批量值参数列表（用户选择的共享参数，含未填写值的行）。
 
     - 列表成员即“批量值参数”：同名只填一次，计划内共享；
@@ -127,7 +129,10 @@ def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
     - 各任务默认值一致（含均为空）的参数自动加入批量值并预填共同默认值；
       默认值不一致的不自动加入，由各任务单独设置（单任务参数区默认填入
       各自默认值）；
-    - 已移出批量值的参数（``removed_param_ids``）不会被自动重新加入。
+    - 已移出批量值的参数（``removed_param_ids``）不会被自动重新加入；
+    - 传入 ``previous_tasks``（勾选任务变化前的任务集合）时，原先自动共享
+      （值即当时的共同默认值）的参数若因任务变化而默认值不一致，会自动
+      退出批量值，改为各任务单独设置；用户显式填写过的值始终保留。
     """
     defaults = task_defaults(tasks)
     removed = _removed_param_ids(plan)
@@ -136,6 +141,8 @@ def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
     for key, default in defaults.items():
         if key in stored:
             value = stored[key]
+            if _auto_demoted(previous_tasks, tasks, key, value):
+                continue
             if value == "" and _is_flag(default):
                 value = _initial_batch_value(default, shared_default(tasks, key))
             rows.append(replace(default, value=value))  # 形式跟随任务，值来自计划
@@ -147,6 +154,27 @@ def batch_params(plan: TestPlan, tasks: list[Task]) -> list[TaskParam]:
                 )
             )
     return rows
+
+
+def _auto_demoted(
+    previous_tasks: list[Task] | None,
+    tasks: list[Task],
+    key: tuple[str, str],
+    value: str,
+) -> bool:
+    """原先自动共享的参数是否应随任务变化退出批量值。
+
+    条件是：变化前各任务默认值一致、变化后不一致，且该行的值就是变化前
+    预填的共同默认值（即用户没有显式改过）——此时应改为各任务单独设置，
+    避免静默用旧值覆盖新加入任务的默认值。
+    """
+    if not previous_tasks:
+        return False
+    if not is_shared_default(previous_tasks, key):
+        return False
+    return not is_shared_default(tasks, key) and value == shared_default(
+        previous_tasks, key
+    )
 
 
 def param_id(p: TaskParam) -> str:
