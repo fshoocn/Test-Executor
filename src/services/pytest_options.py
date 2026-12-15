@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Mapping
 
 from models import ParamKind
 from models.script import PytestOption  # noqa: F401  # 兼容旧导入路径（实体已移至 models）

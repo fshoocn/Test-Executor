@@ -32,9 +32,9 @@ from __future__ import annotations
 import os
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
 from models import ExecResult
 from services import app_log, paths, run_control

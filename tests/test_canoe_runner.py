@@ -112,7 +112,7 @@ def test_run_one_module_follows_reference_flow(monkeypatch):
         }
     )
     res = canoe_runner._run_one_module(
-        app, "D:/cfg/x.cfg", "Mod A", ["c1", "c3"], [], lambda l: None
+        app, "D:/cfg/x.cfg", "Mod A", ["c1", "c3"], [], lambda _line: None
     )
     assert [c[0] for c in app.calls] == [
         "open", "start_measurement", "execute", "get_result", "stop_measurement",
@@ -164,7 +164,7 @@ def test_run_one_module_env_vars_injected(monkeypatch):
         TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true"),
     ]
     res = canoe_runner._run_one_module(
-        app, "D:/cfg/x.cfg", "Mod A", ["c1"], params, lambda l: None
+        app, "D:/cfg/x.cfg", "Mod A", ["c1"], params, lambda _line: None
     )
     assert ("env", "CONST_X", "1") in app.calls
     assert not any(c[0] == "env" and c[1] in ("VAR_Y", "--nofarm") for c in app.calls)
@@ -221,7 +221,7 @@ def test_run_canoe_task_aborts_when_canoe_running(monkeypatch, tmp_path):
     fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
     monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
 
-    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)
+    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda _line: None)
 
     assert app.calls == []  # 探测不创建 COM 会话；不 quit 用户的 CANoe、不执行任何模块
     assert not res.ok and "正在运行" in res.message
@@ -239,7 +239,7 @@ def test_run_canoe_task_stops_on_cancel(monkeypatch, tmp_path):
     fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
     monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
 
-    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)
+    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda _line: None)
 
     kinds = [c[0] for c in app.calls]
     assert "execute" not in kinds  # 取消后不启动任何测试模块
@@ -262,7 +262,7 @@ def test_run_canoe_task_quits_canoe_when_module_fails(monkeypatch, tmp_path):
     fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
     monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
 
-    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)
+    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda _line: None)
 
     assert not res.ok and "selection failed" in res.message
     assert [c[0] for c in app.calls][-1] == "quit"
@@ -289,7 +289,7 @@ def test_run_canoe_task_all_skipped_fails(monkeypatch, tmp_path):
     fake_mod.CANoe = lambda py_canoe_log_dir=None, clean_gen_py_cache=None: app
     monkeypatch.setitem(sys.modules, "py_canoe", fake_mod)
 
-    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda l: None)
+    res = canoe_runner.run_canoe_task(_task(["Mod A/c1"]), [], lambda _line: None)
     assert not res.ok and res.passed == 0 and res.failed == 0
 
 

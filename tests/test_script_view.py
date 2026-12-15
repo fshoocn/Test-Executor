@@ -1,5 +1,5 @@
 from models import CaseSet, SingleCase
-from views.data_table import flatten_rows, group_keys
+from views.data_table import flatten_rows
 from views.script_view import _case_rows, _group_keys
 
 

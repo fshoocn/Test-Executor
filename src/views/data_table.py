@@ -86,7 +86,7 @@ class TableRow:
 
 @dataclass
 class FlatRow:
-    
+
     """展开状态下的可见行（含层级信息）。"""
 
     __test__ = False
@@ -272,7 +272,7 @@ def _row_cells(
             padding=ft.Padding(left=_ROW_PADDING, right=_ROW_PADDING),
             alignment=_ALIGN.get(col.align),
         )
-        for col, w in zip(columns, widths)
+        for col, w in zip(columns, widths, strict=True)
     ]
 
 
@@ -410,7 +410,7 @@ def DataTable(
                 padding=ft.Padding(left=_ROW_PADDING, right=_ROW_PADDING),
             )
         )
-    for col, w in zip(columns, widths):
+    for col, w in zip(columns, widths, strict=True):
         if col.sortable:
             current = _cur_sort()
             icon = None
@@ -520,7 +520,7 @@ def DataTable(
         footer_cells: list[ft.Control] = []
         if selectable:
             footer_cells.append(ft.Container(width=_SELECT_COL_WIDTH))
-        for item, col, w in zip(footer, columns, widths):
+        for item, col, w in zip(footer, columns, widths, strict=False):
             content = (
                 item if not isinstance(item, str) else _plain_text(item, col, bold=True)
             )

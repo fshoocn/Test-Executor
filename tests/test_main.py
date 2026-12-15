@@ -7,7 +7,8 @@ def test_views_render():
     from flet.components.component import Renderer
 
     for name in ("TestView", "PlanView", "TaskView", "ScriptView", "NotifyView"):
-        component = Renderer().render(lambda cls=getattr(views, name): cls())
+        cls = getattr(views, name)
+        component = Renderer().render(lambda cls=cls: cls())
         component._before_update_safe()
 
 

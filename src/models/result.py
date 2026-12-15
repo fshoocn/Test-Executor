@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from enum import Enum
 import threading
 import time
-
+from dataclasses import dataclass, field
+from enum import Enum
 
 _run_id_lock = threading.Lock()
 _last_run_id_millis = 0
@@ -97,7 +96,7 @@ class TaskResult:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "TaskResult":
+    def from_dict(cls, data: dict) -> TaskResult:
         try:
             status = RunStatus(data.get("status", RunStatus.PENDING.value))
         except ValueError:
@@ -160,7 +159,7 @@ class PlanRun:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "PlanRun":
+    def from_dict(cls, data: dict) -> PlanRun:
         try:
             status = RunStatus(data.get("status", RunStatus.PENDING.value))
         except ValueError:

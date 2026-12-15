@@ -2,7 +2,7 @@
 
 import sys
 
-from services.canoe_selfcheck import check_pywin32, check_py_canoe
+from services.canoe_selfcheck import check_py_canoe, check_pywin32
 
 
 def test_pywin32_missing_reports_failure(monkeypatch):

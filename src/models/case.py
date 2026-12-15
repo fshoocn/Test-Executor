@@ -29,7 +29,7 @@ class Case:
         return {"type": "base", "name": self.name, "description": self.description}
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Case":
+    def from_dict(cls, data: dict) -> Case:
         kind = data.get("type", "case")
         if kind == "set":
             return CaseSet(
