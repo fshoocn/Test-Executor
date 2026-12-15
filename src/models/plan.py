@@ -31,10 +31,11 @@ class NotificationMode(str, Enum):
 
 @dataclass
 class TestPlan:
-    """测试计划：名字、描述、包含的多个测试任务、执行参数的实际值。
+    """测试计划：名字、描述、包含的多个测试任务、执行参数。
 
-    参数按来源+名字合并：同一计划中相同参数只保留一份值，
-    计划内所有任务共享该值；计划中填写的值覆盖任务中的默认值。
+    ``params`` 是批量值参数（共享参数清单，可随时增删）：同名只填一次、
+    计划内共享；移出的参数（``removed_param_ids``）由各任务单独设置
+    （``overrides`` 或任务默认值）。
     任务与通知渠道均按稳定 id 引用（改名不影响引用）。
     """
 
@@ -57,10 +58,13 @@ class TestPlan:
     task_template: str = DEFAULT_TASK_TEMPLATE
     """逐任务通知模板（仅逐任务模式使用）。"""
     params: list[TaskParam] = field(default_factory=list)
+    """批量值参数（用户选择的共享参数清单）：同名只填一次、计划内共享。"""
+    removed_param_ids: list[str] = field(default_factory=list)
+    """已移出批量值的参数（"来源:名字"）：由各任务单独设置，不会被自动加入批量值。"""
     task_failure: dict[str, FailureAction] = field(default_factory=dict)
     """按任务 id 记录失败处理方案（未设置的任务默认失败即停）。"""
     overrides: dict[str, dict[str, str]] = field(default_factory=dict)
-    """单任务参数覆盖：{任务 id: {"来源:名字": 值}}；留空或未设置则沿用批量值。"""
+    """单任务参数覆盖：{任务 id: {"来源:名字": 值}}；留空或未设置则沿用批量值/任务默认值。"""
 
     def has_notify_mode(self, mode: NotificationMode) -> bool:
         """判断计划是否启用指定通知时机。"""
@@ -132,6 +136,7 @@ class TestPlan:
             "plan_template": self.plan_template,
             "task_template": self.task_template,
             "params": [p.to_dict() for p in self.params],
+            "removed_param_ids": list(self.removed_param_ids),
             "task_failure": {
                 task_id: action.value
                 for task_id, action in self.normalized_task_failure().items()
@@ -166,6 +171,7 @@ class TestPlan:
             plan_template=data.get("plan_template", DEFAULT_PLAN_TEMPLATE),
             task_template=data.get("task_template", DEFAULT_TASK_TEMPLATE),
             params=[TaskParam.from_dict(p) for p in data.get("params", [])],
+            removed_param_ids=[str(pid) for pid in data.get("removed_param_ids", [])],
             task_failure=task_failure,
             overrides={
                 tid: {k: str(v) for k, v in (vals or {}).items()}

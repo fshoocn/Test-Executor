@@ -1041,17 +1041,11 @@ def PlanView():
         template = templates.get(pid)
         if template is None:
             return
-        params, overrides = plan_service.add_batch_param(
-            draft.params, draft.overrides, template.key, plan_task_list
-        )
-        set_draft(replace(draft, params=params, overrides=overrides))
+        set_draft(plan_service.add_batch_param(draft, template.key, plan_task_list))
 
     def on_param_remove(index):
         key = draft.params[index].key
-        params, overrides = plan_service.remove_batch_param(
-            draft.params, draft.overrides, key, plan_service.plan_tasks(draft, tasks)
-        )
-        set_draft(replace(draft, params=params, overrides=overrides))
+        set_draft(plan_service.remove_batch_param(draft, key))
 
     def on_param_change(index, field, e):
         params = list(draft.params)

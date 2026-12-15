@@ -1,5 +1,6 @@
 """测试计划实体、持久化与环境变量合并的测试。"""
 
+from dataclasses import replace
 
 from models import (
     FailureAction,
@@ -348,9 +349,9 @@ def test_task_run_params_precedence():
 
 
 def test_batch_membership_defaults_and_manual_changes():
-    """批量值成员：默认值一致（含均未设置）的参数默认共享，不一致的不共享；
-    移出批量值 = 各任务已单独设置（默认填入各自默认值）且不会被自动加回；
-    加入批量值则清除各任务的单独设置。"""
+    """批量值成员：默认值一致（含均为空）的参数默认共享，不一致的不共享；
+    移出批量值 = 由各任务单独设置（默认即任务默认值）且不会被自动加回；
+    加入批量值则清除各任务的单独设置与移除标记。"""
     a = Task(
         name="A",
         params=[
@@ -371,24 +372,96 @@ def test_batch_membership_defaults_and_manual_changes():
     rows = plan_service.batch_params(plan, plan_task_list)
     assert [p.name for p in rows] == ["BASE_URL"]  # USER 不一致 → 默认单独设置
 
-    # 移出批量值：各任务默认填入各自默认值（视为已覆盖）
-    params, overrides = plan_service.remove_batch_param(
-        rows, plan.overrides, ("env", "BASE_URL"), plan_task_list
-    )
-    assert params == []
-    assert overrides[a.id]["env:BASE_URL"] == "http://x"
-    assert overrides[b.id]["env:BASE_URL"] == "http://x"
+    # 移出批量值：记录移除标记，不改写已有覆盖
+    plan = replace(plan, params=rows)
+    removed = plan_service.remove_batch_param(plan, ("env", "BASE_URL"))
+    assert removed.params == []
+    assert removed.removed_param_ids == ["env:BASE_URL"]
+    assert removed.overrides == {}
 
-    # 已移出的参数不会被自动加回批量值
-    plan2 = TestPlan(task_ids=[a.id, b.id], overrides=overrides)
-    assert plan_service.batch_params(plan2, plan_task_list) == []
+    # 重新打开：不会被自动加回批量值
+    assert plan_service.batch_params(removed, plan_task_list) == []
 
-    # 加入批量值：清除各任务的单独设置
-    params3, overrides3 = plan_service.add_batch_param(
-        params, overrides, ("env", "BASE_URL"), plan_task_list
+    # 加入批量值：清除各任务的单独设置与移除标记
+    removed_with_override = replace(
+        removed, overrides={a.id: {"env:BASE_URL": "http://forced"}}
     )
-    assert [p.name for p in params3] == ["BASE_URL"]
-    assert all("env:BASE_URL" not in vals for vals in overrides3.values())
+    back = plan_service.add_batch_param(
+        removed_with_override, ("env", "BASE_URL"), plan_task_list
+    )
+    assert [p.name for p in back.params] == ["BASE_URL"]
+    assert back.removed_param_ids == []
+    assert all("env:BASE_URL" not in vals for vals in back.overrides.values())
+
+    # 往返序列化保留移除标记
+    assert TestPlan.from_dict(removed.to_dict()) == removed
+
+
+def test_removed_param_with_empty_default_stays_removed():
+    """默认值为空的参数移出批量值后，保存丢弃空覆盖也不会被自动加回。"""
+    a = Task(name="A", params=[TaskParam(name="OPT", value="")])
+    b = Task(name="B", params=[TaskParam(name="OPT", value="")])
+    plan = TestPlan(task_ids=[a.id, b.id])
+    plan.params = plan_service.batch_params(plan, [a, b])
+    plan = plan_service.remove_batch_param(plan, ("env", "OPT"))
+
+    # 模拟 on_save：丢弃空值覆盖（旧实现会因此丢失“已移除”信息）
+    saved = replace(
+        plan,
+        overrides={
+            t: {k: v for k, v in vals.items() if v != ""}
+            for t, vals in plan.overrides.items()
+        },
+    )
+    assert plan_service.batch_params(saved, [a, b]) == []
+
+
+def test_empty_and_nonempty_defaults_are_not_shared():
+    """空值与有值不一致：不得当作“一致”自动共享（否则空值任务会被强行改值）。"""
+    a = Task(name="A", params=[TaskParam(name="URL", value="http://a")])
+    b = Task(name="B", params=[TaskParam(name="URL", value="")])
+    plan = TestPlan(task_ids=[a.id, b.id])
+
+    assert plan_service.batch_params(plan, [a, b]) == []
+    assert plan_service.task_run_params(plan, b)[0].value == ""
+
+    # 开关：空值（未设）与 true 同样不一致
+    c = Task(
+        name="C",
+        params=[TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="true")],
+    )
+    d = Task(
+        name="D",
+        params=[TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG, value="")],
+    )
+    assert plan_service.batch_params(TestPlan(task_ids=[c.id, d.id]), [c, d]) == []
+
+
+def test_cleared_batch_value_is_kept_blank():
+    """用户把批量值清空（留空沿用任务默认值）后，重新打开保持留空，不被重新预填。"""
+    a = Task(name="A", params=[TaskParam(name="URL", value="http://x")])
+    b = Task(name="B", params=[TaskParam(name="URL", value="http://x")])
+    plan = TestPlan(task_ids=[a.id, b.id], params=[TaskParam(name="URL", value="")])
+
+    rows = plan_service.batch_params(plan, [a, b])
+    assert [(p.name, p.value) for p in rows] == [("URL", "")]
+    assert plan_service.task_run_params(plan, a)[0].value == "http://x"
+
+
+def test_remove_batch_preserves_existing_task_overrides():
+    """移出批量值时保留各任务已有的单任务覆盖，不重置为默认值。"""
+    a = Task(name="A", params=[TaskParam(name="URL", value="http://x")])
+    b = Task(name="B", params=[TaskParam(name="URL", value="http://x")])
+    plan = TestPlan(
+        task_ids=[a.id, b.id],
+        params=[TaskParam(name="URL", value="http://shared")],
+        overrides={a.id: {"env:URL": "http://a"}},
+    )
+
+    removed = plan_service.remove_batch_param(plan, ("env", "URL"))
+    assert removed.overrides[a.id]["env:URL"] == "http://a"
+    assert plan_service.task_run_params(removed, a)[0].value == "http://a"
+    assert plan_service.task_run_params(removed, b)[0].value == "http://x"
 
 
 def test_task_run_params_membership_precedence():
@@ -484,8 +557,6 @@ def test_batch_flag_is_explicit_two_state():
     assert plan_service.task_run_params(plan, a)[0].value == "false"
 
     # 移出批量值 → 各任务回到自身默认值
-    params, overrides = plan_service.remove_batch_param(
-        plan.params, plan.overrides, ("option", "--nofarm"), [a, b]
-    )
-    demoted = TestPlan(task_ids=[a.id, b.id], params=params, overrides=overrides)
+    demoted = plan_service.remove_batch_param(plan, ("option", "--nofarm"))
     assert plan_service.task_run_params(demoted, a)[0].value == "true"
+    assert plan_service.task_run_params(demoted, b)[0].value == "true"
