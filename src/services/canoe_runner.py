@@ -79,7 +79,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
 
     log_dir = _canoe_log_dir(task)
     started = time.time()
-    passed = failed = total = 0
+    passed = failed = skipped = total = 0
     report_paths: list[str] = []
     fail_details: list[str] = []
     failed_case_names: list[str] = []
@@ -110,6 +110,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
             res = _run_one_module(app, cfg, module_name, case_names, params, slog)
             passed += res.passed
             failed += res.failed
+            skipped += res.skipped
             total += res.total
             if res.report_path:
                 report_paths.append(res.report_path)
@@ -117,18 +118,20 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
                 fail_details.append(res.message)
             failed_case_names.extend(res.failed_case_names)
         ok = failed == 0 and passed > 0 and not abort_reason
-        message = f"通过 {passed} / 失败 {failed} / 参与用例 {total}"
+        message = f"通过 {passed} / 失败 {failed} / 跳过 {skipped} / 参与用例 {total}"
         if fail_details:
             message += f"；失败明细: {'; '.join(fail_details)}"
         if abort_reason:
             message = f"{abort_reason}，已跳过剩余测试模块；{message}"
         slog(f"==== CANoe 任务结束：{'通过' if ok else '失败'}（{message}）")
         return ExecResult(
-            ok=ok, passed=passed, failed=failed, total=total,
+            ok=ok, passed=passed, failed=failed, skipped=skipped, total=total,
             message=message,
             report_path="；".join(dict.fromkeys(report_paths)),
             log_dir=log_dir,
             log_file=log_file,
+            html_report_path="；".join(dict.fromkeys(report_paths)),
+            test_report_path="；".join(dict.fromkeys(report_paths)),
             failed_case_names=list(dict.fromkeys(failed_case_names)),
         )
     except Exception as ex:
@@ -136,11 +139,13 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
         message = f"执行异常: {type(ex).__name__}: {ex}"
         slog(f"!! {message}")
         return ExecResult(
-            ok=False, passed=passed, failed=failed, total=total,
+            ok=False, passed=passed, failed=failed, skipped=skipped, total=total,
             message=message,
             report_path="；".join(dict.fromkeys(report_paths)),
             log_dir=log_dir,
             log_file=log_file,
+            html_report_path="；".join(dict.fromkeys(report_paths)),
+            test_report_path="；".join(dict.fromkeys(report_paths)),
             failed_case_names=list(dict.fromkeys(failed_case_names)),
         )
     finally:
@@ -245,9 +250,12 @@ def _run_one_module(app, cfg, module_name, case_names, params, slog) -> ExecResu
         ok=failed == 0 and passed > 0,
         passed=passed,
         failed=failed,
+        skipped=skipped,
         total=passed + failed,
         message=message,
         report_path=report_path,
+        html_report_path=report_path,
+        test_report_path=report_path,
         failed_case_names=list(dict.fromkeys(failed_case_names)),
     )
 

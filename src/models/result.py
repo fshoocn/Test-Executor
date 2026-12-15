@@ -43,11 +43,15 @@ class ExecResult:
     ok: bool = False
     passed: int = 0
     failed: int = 0
+    skipped: int = 0
     total: int = 0
     message: str = ""
     report_path: str = ""  # 测试报告文件（多模块以；分隔）
     log_dir: str = ""  # 测试生成的日志文件夹
     log_file: str = ""  # 测试日志文件（pytest 为 output.log）
+    junit_report_path: str = ""
+    html_report_path: str = ""
+    test_report_path: str = ""
     failed_case_names: list[str] = field(default_factory=list)  # 失败用例名
 
 
@@ -62,11 +66,15 @@ class TaskResult:
     total: int = 0  # 用例总数
     passed: int = 0  # 通过数
     failed: int = 0  # 失败数
+    skipped: int = 0  # 跳过数
     duration: float = 0.0  # 耗时（秒）
     message: str = ""
     report_path: str = ""  # 测试报告文件
     log_dir: str = ""  # 测试生成的日志文件夹
     log_file: str = ""  # 测试日志文件
+    junit_report_path: str = ""
+    html_report_path: str = ""
+    test_report_path: str = ""
     failed_case_names: list[str] = field(default_factory=list)  # 失败用例名
 
     def to_dict(self) -> dict:
@@ -76,11 +84,15 @@ class TaskResult:
             "total": self.total,
             "passed": self.passed,
             "failed": self.failed,
+            "skipped": self.skipped,
             "duration": self.duration,
             "message": self.message,
             "report_path": self.report_path,
             "log_dir": self.log_dir,
             "log_file": self.log_file,
+            "junit_report_path": self.junit_report_path,
+            "html_report_path": self.html_report_path,
+            "test_report_path": self.test_report_path,
             "failed_case_names": list(self.failed_case_names),
         }
 
@@ -96,11 +108,15 @@ class TaskResult:
             total=int(data.get("total", 0)),
             passed=int(data.get("passed", 0)),
             failed=int(data.get("failed", 0)),
+            skipped=int(data.get("skipped", 0)),
             duration=float(data.get("duration", 0.0)),
             message=data.get("message", ""),
             report_path=data.get("report_path", ""),
             log_dir=data.get("log_dir", ""),
             log_file=data.get("log_file", ""),
+            junit_report_path=data.get("junit_report_path", ""),
+            html_report_path=data.get("html_report_path", ""),
+            test_report_path=data.get("test_report_path", ""),
             failed_case_names=list(data.get("failed_case_names", [])),
         )
 

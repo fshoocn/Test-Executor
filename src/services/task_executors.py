@@ -168,17 +168,23 @@ class PytestExecutor:
         )
 
         total, passed, failed, skipped, failed_case_names = self._parse_junit(xml_path)
+        html_report_path = self._html_report_path(option_args, folder)
+        test_report_path = html_report_path
         if stop_reason:
             log(f"[PYTEST] !! {stop_reason}")
             return ExecResult(
                 ok=False,
                 passed=passed,
                 failed=failed,
+                skipped=skipped,
                 total=total,
                 message=stop_reason,
                 report_path=str(xml_path),
                 log_dir=str(art_dir),
                 log_file=str(output_path),
+                junit_report_path=str(xml_path),
+                html_report_path=html_report_path,
+                test_report_path=test_report_path,
                 failed_case_names=failed_case_names,
             )
         ok = returncode == 0 and passed > 0  # 与 CANoe 口径一致：无失败且至少 1 条实际通过
@@ -196,11 +202,15 @@ class PytestExecutor:
             ok=ok,
             passed=passed,
             failed=failed,
+            skipped=skipped,
             total=total,
             message=message,
             report_path=str(xml_path),
             log_dir=str(art_dir),
             log_file=str(output_path),
+            junit_report_path=str(xml_path),
+            html_report_path=html_report_path,
+            test_report_path=test_report_path,
             failed_case_names=failed_case_names,
         )
 
@@ -332,6 +342,18 @@ class PytestExecutor:
 
         walk(script.cases, [])
         return mapping
+
+    def _html_report_path(self, option_args: list[str], folder: Path) -> str:
+        """从已解析的 pytest 参数中提取用户生成的 HTML 报告路径。"""
+        for arg in option_args:
+            if not arg.startswith("--html="):
+                continue
+            raw_path = arg.split("=", 1)[1].strip()
+            if not raw_path:
+                continue
+            path = Path(raw_path)
+            return str(path if path.is_absolute() else folder / path)
+        return ""
 
     def _parse_junit(self, xml_path: Path) -> tuple[int, int, int, int, list[str]]:
         """解析 JUnit XML，返回（总数, 通过数, 失败数, 跳过数, 失败用例名）。

@@ -154,11 +154,19 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
             log(f"任务执行异常：{res.message}")
 
         result.duration = round(time.time() - started, 1)
-        result.passed, result.failed, result.total = res.passed, res.failed, res.total
+        result.passed, result.failed, result.skipped, result.total = (
+            res.passed,
+            res.failed,
+            res.skipped,
+            res.total,
+        )
         result.message = res.message
         result.report_path = res.report_path
         result.log_dir = res.log_dir
         result.log_file = res.log_file
+        result.junit_report_path = res.junit_report_path
+        result.html_report_path = res.html_report_path
+        result.test_report_path = res.test_report_path
         result.failed_case_names = list(res.failed_case_names)
         if res.ok:
             result.status = RunStatus.PASSED

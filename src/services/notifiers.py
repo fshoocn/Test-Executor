@@ -14,7 +14,7 @@ from typing import Protocol, runtime_checkable
 
 from models import NotificationChannel
 
-__all__ = ["Notifier", "NotifyError", "FeishuWebhookNotifier", "create_notifier"]
+__all__ = ["FeishuWebhookNotifier", "Notifier", "NotifyError", "create_notifier"]
 
 # 发送超时（秒）；webhook 类渠道应在数秒内响应
 SEND_TIMEOUT_S = 10

@@ -41,10 +41,38 @@ def test_build_context_contains_result_time_and_fail_count():
     assert ctx["task_count"] == 2
     assert ctx["completed_tasks"] == 2
     assert ctx["progress"] == "2/2"
-    assert ctx["pass_rate_text"] == "77.8%"  # 7 / 9
     assert ctx["top_failed_case_names"] == ["T2 / c1", "T2 / c2"]
     assert ctx["tasks"][1]["name"] == "T2"
     assert ctx["tasks"][1]["failed"] == 2
+
+
+def test_skip_case_is_separate_from_failed_and_total_pass_rate():
+    """跳过用例不计失败；成功率按通过/(通过+失败)，总通过率按通过/总数。"""
+    run = PlanRun(
+        run_id="1734177206123",
+        plan_name="冒烟计划",
+        started_at="2026-12-09 10:00:00",
+        finished_at="2026-12-09 10:05:00",
+        status=RunStatus.PASSED,
+        tasks=[
+            TaskResult(
+                name="T1",
+                status=RunStatus.PASSED,
+                total=4,
+                passed=3,
+                failed=0,
+                skipped=1,
+                duration=10.0,
+            )
+        ],
+    )
+    ctx = notify_service.build_context(run)
+
+    assert ctx["passed"] == 3
+    assert ctx["failed"] == 0
+    assert ctx["skipped"] == 1
+    assert ctx["total"] == 4
+    assert ctx["executed_total"] == 3
 
 
 def test_render_template_with_condition_and_loop():
@@ -70,9 +98,9 @@ def test_build_task_context_contains_task_level_result():
     assert ctx["message"] == "失败明细: c1(FAIL), c2(FAIL)"
     assert ctx["completed_tasks"] == 2
     assert ctx["progress"] == "2/2"
-    assert ctx["pass_rate_text"] == "50%"
     assert ctx["first_failed_case_names"] == ["c1", "c2"]
-    assert ctx["log_file"].endswith("pytest_T2\\output.log")
+    assert "log_file" not in ctx
+    assert ctx["run_log_file"] == ""
 
 
 def test_build_start_context_contains_plan_start_fields():

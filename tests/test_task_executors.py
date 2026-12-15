@@ -41,31 +41,6 @@ def test_pytest_timeout_terminates_hung_test(tmp_path):
     assert time.monotonic() - started < 45  # 不等满 60s 的挂起用例
 
 
-def test_pytest_junit_parser_collects_failed_case_names(tmp_path):
-    """JUnit XML 应提取失败用例名，供通知模板前五/前十条展示。"""
-    xml_path = tmp_path / "junit.xml"
-    xml_path.write_text(
-        """<testsuites>
-  <testsuite name="pytest" tests="3" failures="2" errors="0" skipped="1">
-    <testcase classname="tests.test_demo" name="test_ok" time="0"/>
-    <testcase classname="tests.test_demo" name="test_fail_a" time="0"><failure message="bad"/></testcase>
-    <testcase classname="tests.test_demo" name="test_fail_b" time="0"><error message="bad"/></testcase>
-  </testsuite>
-</testsuites>""",
-        encoding="utf-8",
-    )
-
-    total, passed, failed, skipped, failed_names = (
-        task_executors.PytestExecutor()._parse_junit(xml_path)
-    )
-
-    assert (total, passed, failed, skipped) == (3, 0, 2, 1)
-    assert failed_names == [
-        "tests.test_demo::test_fail_a",
-        "tests.test_demo::test_fail_b",
-    ]
-
-
 def test_pytest_cancel_terminates_running_test(tmp_path, monkeypatch):
     """取消后终止 pytest 子进程，任务标记取消。"""
     monkeypatch.setattr(run_control, "is_cancelled", lambda: True)
@@ -114,6 +89,18 @@ def test_pytest_junit_parser_collects_failed_case_names(tmp_path):
         "tests.test_demo::test_fail_a",
         "tests.test_demo::test_fail_b",
     ]
+
+
+def test_pytest_html_report_path_is_extracted(tmp_path):
+    """--html 生成的 HTML 路径应作为用户测试报告暴露。"""
+    folder = tmp_path / "html_scripts"
+    folder.mkdir()
+    report_path = task_executors.PytestExecutor()._html_report_path(
+        [r"--html=Reports\{key}_{datetime}.html"],
+        folder,
+    )
+
+    assert report_path == str(folder / r"Reports\{key}_{datetime}.html")
 
 
 def test_pytest_html_option_expands_datetime_and_creates_directory(tmp_path):
