@@ -1,19 +1,17 @@
-"""通用表格组件：对标 Element Plus ``el-table`` 的主要能力。
+"""通用表格组件：基于 ``flet_shadcn_ui.Table`` 扩展的数据表格。
 
-- **自适应列宽**：列定义 ``width`` 为最小宽；``fill=True`` 的弹性列均分剩余宽度、
-  无上限；表格自动撑满可用宽度
-- **溢出滚动**：窗口窄于各列最小宽之和时表格自动横向滚动（出现滚动条）；
-  给定 ``height`` 后表体纵向滚动、表头固定，并通过 Flet ``ListView`` 的
-  ``build_controls_on_demand`` 按需构建可见行
+直接复用 Shadcn ``Table`` 的列宽自适应（``fill``）、固定表头（``pinned_row_count``）、
+纵向/横向滚动、行点击与汇总行能力；在本项目中补充：
+
+- **树形分组**：任意行通过 ``children`` 挂子行即成分组行，支持任意层级嵌套；
+  点击分组行（或行首箭头）展开/收起；``accordion=True`` 时同级只展开一个
 - **分批渲染**：未指定固定高度的大表可传 ``render_batch_size``，只先构建前 N 行，
   底部提供“点击加载更多”逐批追加，避免一次性创建大量行控件
-- **手风琴分组**：任意行通过 ``children`` 挂子行即成分组行，支持任意层级嵌套；
-  点击分组行（或行首箭头）展开/收起；``accordion=True`` 时同级只展开一个
 - **排序**：点击列头在 升序 → 降序 → 取消 之间循环（树形数据按层内排序）
 - **多选**：``selectable=True`` 显示复选框列 + 表头全选（支持半选态）；
   支持受控（``selected_keys`` + ``on_select_change``）与非受控两种模式
-- **斑马纹** ``stripe``、**空数据文案** ``empty_text``、**加载中** ``loading``、
-  **汇总行** ``footer``、**行点击** ``on_row_click``、**自定义单元格** ``formatter``、
+- **空数据文案** ``empty_text``、**加载中** ``loading``、**汇总行** ``footer``、
+  **行点击** ``on_row_click``、**自定义单元格** ``formatter``、
   **溢出省略 + 悬停提示** ``tooltip``
 
 未支持（暂未需要）：多级表头、拖拽调列宽、固定左右列、列筛选器。
@@ -26,6 +24,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 import flet as ft
+import flet_shadcn_ui as shad
+from flet_shadcn_ui import Table as ShadTable
+from flet_shadcn_ui import TableCell as ShadTableCell
+from flet_shadcn_ui import TableColumn as ShadTableColumn
+from flet_shadcn_ui import TableRow as ShadTableRow
+
+from views.ui_kit import Button, Checkbox, font_text
 
 __all__ = [
     "DataTable",
@@ -167,21 +172,6 @@ def paginate_rows(
     return shown, len(items) - len(shown)
 
 
-def _body_control(
-    body_rows: list[ft.Control], height: float | None, row_height: float
-) -> ft.Control:
-    """表体容器：固定高度用 ListView 懒构建可见行，否则用 Column 跟随页面滚动。"""
-    if height:
-        return ft.ListView(
-            controls=body_rows,
-            spacing=0,
-            item_extent=row_height,
-            build_controls_on_demand=True,
-            expand=True,
-        )
-    return ft.Column(body_rows, spacing=0)
-
-
 def _sibling_keys(rows: list[TableRow], key: str) -> list[str]:
     """找 key 所在层级的全部兄弟 key（含自身）；找不到返回空。"""
     for r in rows:
@@ -246,6 +236,121 @@ def _plain_text(value: str, col: TableColumn, bold: bool = False) -> ft.Text:
     )
 
 
+def _tri_state_checkbox(checked: bool, indeterminate: bool, on_click) -> ft.Control:
+    """Shadcn 风格三态复选框：用于表头全选（支持半选态）。"""
+    active = checked or indeterminate
+    icon = (
+        shad.LucideIcons.MINUS
+        if indeterminate
+        else shad.LucideIcons.CHECK
+        if checked
+        else None
+    )
+    box = ft.Container(
+        width=16,
+        height=16,
+        border_radius=4,
+        border=None if active else ft.Border.all(1, ft.Colors.OUTLINE),
+        bgcolor=ft.Colors.ON_SURFACE if active else None,
+        alignment=ft.Alignment.CENTER,
+        content=(
+            ft.Icon(icon, size=12, color=ft.Colors.SURFACE)
+            if icon is not None
+            else None
+        ),
+    )
+    return ft.Container(
+        content=box,
+        width=28,
+        height=28,
+        alignment=ft.Alignment.CENTER,
+        border_radius=6,
+        ink=True,
+        tooltip="全选 / 取消全选",
+        on_click=on_click,
+    )
+
+
+def _sort_header(
+    col: TableColumn,
+    current_sort: tuple[str, str] | None,
+    on_sort_click: Callable[[str], None],
+) -> ft.Control:
+    if current_sort is not None and current_sort[0] == col.prop:
+        icon = ft.Icon(
+            shad.LucideIcons.ARROW_UP
+            if current_sort[1] == "asc"
+            else shad.LucideIcons.ARROW_DOWN,
+            size=14,
+            color=ft.Colors.BLUE,
+        )
+    else:
+        icon = ft.Icon(
+            shad.LucideIcons.CHEVRONS_UP_DOWN,
+            size=14,
+            color=ft.Colors.GREY_400,
+        )
+    return Button(
+        content=font_text(
+            col.title,
+            size=13,
+            weight=ft.FontWeight.BOLD,
+            no_wrap=True,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        ),
+        variant=shad.ButtonVariant.GHOST,
+        size=shad.ButtonSize.SM,
+        trailing=icon,
+        on_click=lambda e, p=col.prop: on_sort_click(p),
+    )
+
+
+def _shad_columns(
+    columns: list[TableColumn],
+    *,
+    selectable: bool,
+    all_checked: bool,
+    some_checked: bool,
+    current_sort: tuple[str, str] | None,
+    on_sort_click: Callable[[str], None],
+    on_header_check,
+) -> list[ShadTableColumn]:
+    result: list[ShadTableColumn] = []
+    if selectable:
+        result.append(
+            ShadTableColumn(
+                header=_tri_state_checkbox(
+                    all_checked,
+                    some_checked,
+                    on_header_check,
+                ),
+                width=_SELECT_COL_WIDTH,
+                alignment=ft.Alignment.CENTER,
+            )
+        )
+    for col in columns:
+        header = (
+            _sort_header(col, current_sort, on_sort_click)
+            if col.sortable
+            else font_text(
+                col.title,
+                size=13,
+                weight=ft.FontWeight.BOLD,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            )
+        )
+        result.append(
+            ShadTableColumn(
+                header=header,
+                width=col.width,
+                fill=col.fill,
+                alignment=_ALIGN.get(col.align),
+            )
+        )
+    return result
+
+
 def _display(col: TableColumn, fr: FlatRow) -> ft.Control:
     """单元格显示内容：formatter 优先，否则取 values[prop]。"""
     row = fr.row
@@ -267,14 +372,17 @@ def _cell(col: TableColumn, fr: FlatRow, on_toggle) -> ft.Control:
     parts: list[ft.Control] = [ft.Container(width=fr.depth * _INDENT_WIDTH)]
     if fr.is_group:
         icon = (
-            ft.Icons.KEYBOARD_ARROW_DOWN if fr.is_open else ft.Icons.KEYBOARD_ARROW_RIGHT
+            shad.LucideIcons.CHEVRON_DOWN
+            if fr.is_open
+            else shad.LucideIcons.CHEVRON_RIGHT
         )
         parts.append(
-            ft.Container(
-                content=ft.Icon(icon, size=18),
-                ink=True,
-                border_radius=4,
-                padding=2,
+            shad.IconButton(
+                icon=icon,
+                variant=shad.ButtonVariant.GHOST,
+                icon_size=16,
+                width=24,
+                height=24,
                 on_click=lambda e, k=fr.row.key: on_toggle(k),
             )
         )
@@ -289,21 +397,64 @@ def _cell(col: TableColumn, fr: FlatRow, on_toggle) -> ft.Control:
     )
 
 
-def _row_cells(
-    fr: FlatRow,
+def _shad_rows(
+    shown_flat: list[FlatRow],
     columns: list[TableColumn],
-    widths: list[int],
+    *,
+    selectable: bool,
+    selected: set[str],
     on_toggle,
-) -> list[ft.Control]:
-    return [
-        ft.Container(
-            content=_cell(col, fr, on_toggle),
-            width=w,
-            padding=ft.Padding(left=_ROW_PADDING, right=_ROW_PADDING),
-            alignment=_ALIGN.get(col.align),
+    on_check,
+) -> list[ShadTableRow]:
+    result: list[ShadTableRow] = []
+    for fr in shown_flat:
+        cells: list[ShadTableCell] = []
+        if selectable:
+            key = fr.row.key
+            cells.append(
+                ShadTableCell(
+                    content=Checkbox(
+                        value=key in selected,
+                        disabled=not fr.row.selectable,
+                        data=key,
+                        on_change=lambda e, k=key: on_check(
+                            k, bool(e.control.value)
+                        ),
+                    ),
+                    alignment=ft.Alignment.CENTER,
+                )
+            )
+        for col in columns:
+            cells.append(
+                ShadTableCell(
+                    content=_cell(col, fr, on_toggle),
+                    alignment=_ALIGN.get(col.align),
+                )
+            )
+        result.append(ShadTableRow(cells=cells))
+    return result
+
+
+def _footer_cells(
+    footer: list[str | ft.Control],
+    columns: list[TableColumn],
+    *,
+    selectable: bool,
+) -> list[ShadTableCell]:
+    if not footer:
+        return []
+    cells: list[ShadTableCell] = []
+    if selectable:
+        cells.append(ShadTableCell(content="", alignment=ft.Alignment.CENTER))
+    for i, col in enumerate(columns):
+        item = footer[i] if i < len(footer) else ""
+        content = (
+            item if not isinstance(item, str) else _plain_text(item, col, bold=True)
         )
-        for col, w in zip(columns, widths, strict=True)
-    ]
+        cells.append(
+            ShadTableCell(content=content, alignment=_ALIGN.get(col.align))
+        )
+    return cells
 
 
 @ft.component
@@ -321,7 +472,7 @@ def DataTable(
     accordion: bool = False,  # 手风琴：同级只展开一个
     sort: tuple[str, str] | None = None,  # 受控排序 (prop, "asc"/"desc")；None → 非受控
     on_sort_change: Callable[[tuple[str, str] | None], None] | None = None,
-    stripe: bool = True,  # 斑马纹
+    stripe: bool = True,  # 兼容旧参数：Shadcn Table 不绘制斑马纹
     empty_text: str = "暂无数据",
     loading: bool = False,  # 加载中（表体上叠加载动画）
     footer: list[str | ft.Control] | None = None,  # 汇总行（每列一项）
@@ -336,7 +487,6 @@ def DataTable(
     _expanded, _set_expanded = ft.use_state(None)  # set[str] | None
     _selected, _set_selected = ft.use_state(None)  # set[str] | None
     _sort, _set_sort = ft.use_state(None)  # (prop, order) | None
-    _avail, _set_avail = ft.use_state(0.0)  # 可用宽度（自适应列宽用）
     batch_size = (
         render_batch_size if render_batch_size and render_batch_size > 0 else None
     )
@@ -403,22 +553,6 @@ def DataTable(
         if sort is None:
             _set_sort(new)
 
-    # ---- 列宽：最小宽之和之外的剩余宽度由 fill 列均分（无上限） ----
-    selectable_width = _SELECT_COL_WIDTH if selectable else 0
-    min_total = selectable_width + sum(c.width for c in columns)
-    available = _avail if _avail > 0 else min_total
-    table_width = max(available, min_total)
-    fill_cols = [i for i, c in enumerate(columns) if c.fill]
-    if fill_cols:
-        extra = table_width - min_total
-        base, rem = divmod(extra, len(fill_cols))
-        widths = [
-            c.width + (base + (rem if i == fill_cols[0] else 0)) if c.fill else c.width
-            for i, c in enumerate(columns)
-        ]
-    else:
-        widths = [c.width for c in columns]
-
     # ---- 行数据（排序后摊平） ----
     ordered = rows
     current_sort = _cur_sort()
@@ -433,114 +567,64 @@ def DataTable(
     )
     shown_flat, remaining = paginate_rows(flat, render_limit)
 
-    # ---- 表头 ----
-    header_cells: list[ft.Control] = []
+    # ---- 选中态（表头全选/半选） ----
+    selected = _cur_selected()
     if selectable:
         all_keys = collect_keys(rows)
-        selected = _cur_selected()
         all_checked = bool(all_keys) and all_keys <= selected
         some_checked = bool(selected) and not all_checked
-        header_cells.append(
-            ft.Container(
-                content=ft.Checkbox(
-                    value=True if all_checked else (None if some_checked else False),
-                    tristate=True,
-                    on_change=on_header_check,
-                ),
-                width=_SELECT_COL_WIDTH,
-                padding=ft.Padding(left=_ROW_PADDING, right=_ROW_PADDING),
-            )
-        )
-    for col, w in zip(columns, widths, strict=True):
-        if col.sortable:
-            current = _cur_sort()
-            icon = None
-            if current is not None and current[0] == col.prop:
-                icon = ft.Icon(
-                    ft.Icons.ARROW_UPWARD
-                    if current[1] == "asc"
-                    else ft.Icons.ARROW_DOWNWARD,
-                    size=13,
-                    color=ft.Colors.BLUE,
-                )
-            header = ft.Row(
-                [
-                    ft.Text(col.title, size=13, weight=ft.FontWeight.BOLD),
-                    icon
-                    or ft.Icon(ft.Icons.UNFOLD_MORE, size=13, color=ft.Colors.GREY_400),
-                ],
-                spacing=4,
-                tight=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-            header_ctl = ft.Container(
-                content=header,
-                ink=True,
-                border_radius=4,
-                padding=4,
-                on_click=lambda e, p=col.prop: on_sort_click(p),
-            )
-        else:
-            header_ctl = ft.Text(col.title, size=13, weight=ft.FontWeight.BOLD)
-        header_cells.append(
-            ft.Container(
-                content=header_ctl,
-                width=w,
-                padding=ft.Padding(left=_ROW_PADDING, right=_ROW_PADDING),
-                alignment=_ALIGN.get(col.align),
-            )
-        )
-    header = ft.Container(
-        content=ft.Row(header_cells, spacing=0, tight=True),
-        bgcolor=ft.Colors.with_opacity(0.04, ft.Colors.GREY),
-        height=row_height + 6,
+    else:
+        all_checked = False
+        some_checked = False
+
+    # ---- Shadcn Table 列/行/汇总行 ----
+    shad_columns = _shad_columns(
+        columns,
+        selectable=selectable,
+        all_checked=all_checked,
+        some_checked=some_checked,
+        current_sort=current_sort,
+        on_sort_click=on_sort_click,
+        on_header_check=on_header_check,
+    )
+    shad_rows = _shad_rows(
+        shown_flat,
+        columns,
+        selectable=selectable,
+        selected=selected,
+        on_toggle=on_toggle,
+        on_check=on_check,
+    )
+    footer_cells = _footer_cells(footer or [], columns, selectable=selectable)
+
+    def on_table_row_click(e) -> None:
+        try:
+            index = int(e.data)
+        except (TypeError, ValueError):
+            return
+        if index < 0 or index >= len(shown_flat):
+            return
+        fr = shown_flat[index]
+        if fr.is_group:
+            on_toggle(fr.row.key)  # 分组行点击 = 手风琴展开/收起
+        elif on_row_click is not None:
+            on_row_click(fr.row)
+
+    table_height = height if shad_rows else None
+    needs_row_click = on_row_click is not None or any(fr.is_group for fr in shown_flat)
+    table = ShadTable(
+        columns=shad_columns,
+        rows=shad_rows,
+        footer=footer_cells,
+        row_height=row_height,
+        pinned_row_count=1 if table_height else 0,
+        height=table_height,
+        on_row_click=on_table_row_click if needs_row_click else None,
     )
 
-    # ---- 表体 ----
-    selected = _cur_selected()
-    body_rows: list[ft.Control] = []
-    for i, fr in enumerate(shown_flat):
-        cells = _row_cells(fr, columns, widths, on_toggle)
-        if selectable:
-            key = fr.row.key
-            cells.insert(
-                0,
-                ft.Container(
-                    content=ft.Checkbox(
-                        value=key in selected,
-                        disabled=not fr.row.selectable,
-                        on_change=lambda e, k=key: on_check(k, bool(e.control.value)),
-                    ),
-                    width=_SELECT_COL_WIDTH,
-                    padding=ft.Padding(left=_ROW_PADDING, right=_ROW_PADDING),
-                ),
-            )
-
-        def make_click(flat_row: FlatRow):
-            def on_click(e):
-                if flat_row.is_group:
-                    on_toggle(flat_row.row.key)  # 分组行点击 = 手风琴展开/收起
-                elif on_row_click is not None:
-                    on_row_click(flat_row.row)
-
-            return on_click
-
-        body_rows.append(
-            ft.Container(
-                content=ft.Row(cells, spacing=0, tight=True),
-                height=row_height,
-                ink=bool(on_row_click) or fr.is_group,
-                on_click=make_click(fr),
-                bgcolor=(
-                    ft.Colors.with_opacity(0.03, ft.Colors.GREY)
-                    if stripe and i % 2 == 1
-                    else None
-                ),
-            )
-        )
-
-    if not body_rows:
-        body_rows.append(
+    body: list[ft.Control] = [table]
+    if not shad_rows:
+        body.append(
             ft.Container(
                 content=ft.Text(empty_text, size=13, color=ft.Colors.GREY),
                 alignment=ft.Alignment.CENTER,
@@ -548,88 +632,39 @@ def DataTable(
             )
         )
     if remaining > 0 and batch_size is not None:
+
         def on_load_more(_=None) -> None:
             current = _limit if _limit is not None else batch_size
             _set_limit(current + batch_size)
 
-        body_rows.append(
+        body.append(
             ft.Container(
-                content=ft.Row(
-                    [
-                        ft.Text(
-                            f"已显示 {len(shown_flat)} / {len(flat)} 条，点击加载更多",
-                            size=12,
-                            color=ft.Colors.BLUE,
-                        )
-                    ],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                content=Button(
+                    f"已显示 {len(shown_flat)} / {len(flat)} 条，点击加载更多",
+                    variant=shad.ButtonVariant.LINK,
+                    size=shad.ButtonSize.SM,
+                    on_click=on_load_more,
                 ),
-                height=row_height,
-                width=table_width,
-                ink=True,
-                on_click=on_load_more,
-                bgcolor=ft.Colors.with_opacity(0.03, ft.Colors.GREY),
+                alignment=ft.Alignment.CENTER,
+                padding=ft.Padding.only(top=6),
             )
         )
 
-    body = _body_control(body_rows, height, row_height)
-
-    # 汇总行
-    footer_row = None
-    if footer:
-        footer_cells: list[ft.Control] = []
-        if selectable:
-            footer_cells.append(ft.Container(width=_SELECT_COL_WIDTH))
-        for item, col, w in zip(footer, columns, widths, strict=False):
-            content = (
-                item if not isinstance(item, str) else _plain_text(item, col, bold=True)
-            )
-            footer_cells.append(
-                ft.Container(
-                    content=content,
-                    width=w,
-                    padding=ft.Padding(left=_ROW_PADDING, right=_ROW_PADDING),
-                    alignment=_ALIGN.get(col.align),
-                )
-            )
-        footer_row = ft.Container(
-            content=ft.Row(footer_cells, spacing=0, tight=True),
-            height=row_height,
-            bgcolor=ft.Colors.with_opacity(0.04, ft.Colors.GREY),
-        )
-
-    # ---- 外框 + 尺寸测量（自适应列宽） + 加载态 ----
-    def on_size(e: ft.LayoutSizeChangeEvent) -> None:
-        w = float(e.width)
-        _set_avail(lambda prev: w if prev != w else prev)
-
-    table = ft.Column(
-        [x for x in (header, body, footer_row) if x is not None],
-        spacing=0,
-        width=table_width,
+    content: ft.Control = (
+        body[0] if len(body) == 1 else ft.Column(body, spacing=0, tight=True)
     )
-    content = ft.Row([table], spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
     if loading:
         content = ft.Stack(
-            [
+            controls=[
                 content,
                 ft.Container(
-                    content=ft.ProgressRing(width=36, height=36),
+                    content=shad.Progress(value=None, width=180),
                     alignment=ft.Alignment.CENTER,
                     expand=True,
                     bgcolor=ft.Colors.with_opacity(0.35, ft.Colors.WHITE),
                 ),
             ],
-            expand=True,
+            height=height,
+            expand=expand,
         )
-
-    return ft.Container(
-        content=content,
-        border=ft.Border.all(1, ft.Colors.GREY_300),
-        border_radius=8,
-        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        height=height,
-        expand=expand,
-        on_size_change=on_size,
-    )
+    return ft.Container(content=content, height=height, expand=expand)

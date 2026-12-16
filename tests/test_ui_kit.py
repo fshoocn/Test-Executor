@@ -1,7 +1,9 @@
-"""公共 UI 工具测试：对话框内容自适应尺寸与窗口缩放监听。"""
+"""公共 UI 工具测试：Shadcn 按钮变体、对话框内容自适应尺寸与窗口缩放监听。"""
 
 from types import SimpleNamespace
 
+import flet as ft
+import flet_shadcn_ui as shad
 from flet.controls import context as flet_context
 
 from views import ui_kit
@@ -24,6 +26,23 @@ class _FakePage:
 
     def update(self):
         self.updates += 1
+
+
+def test_btn_maps_to_shadcn_button_variants():
+    """统一按钮映射：主操作/危险操作/普通操作/禁用态使用 Shadcn Button。"""
+    primary = ui_kit.btn("保存", lambda e: None, primary=True)
+    assert isinstance(primary, shad.Button)
+    assert primary.variant == shad.ButtonVariant.PRIMARY
+
+    destructive = ui_kit.btn("删除", lambda e: None, color=ft.Colors.RED)
+    assert destructive.variant == shad.ButtonVariant.DESTRUCTIVE
+
+    positive = ui_kit.btn("执行", lambda e: None, color=ft.Colors.GREEN)
+    assert positive.variant == shad.ButtonVariant.OUTLINE
+    assert positive.color == ft.Colors.GREEN
+
+    disabled = ui_kit.btn("取消", lambda e: None, disabled=True)
+    assert disabled.disabled is True
 
 
 def test_estimate_dialog_width_uses_longest_content_text():
@@ -123,6 +142,7 @@ def test_confirm_dialog_uses_content_sized_body():
 
     dialog = page.dialog
     assert dialog is not None
+    assert isinstance(dialog, shad.Dialog)
     assert dialog.title.value == "删除脚本"
     assert dialog.content.height <= 60
     assert dialog.content.width <= 520

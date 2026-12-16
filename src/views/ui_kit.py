@@ -1,38 +1,58 @@
-"""页面公共 UI 件：按钮、提示/确认对话框、必填校验提示、共用下拉选项。"""
+"""页面公共 UI 件：按钮、提示/确认对话框、必填校验提示、共用下拉选项。
+
+视觉控件统一基于 ``flet_shadcn_ui``：按钮使用 :class:`shadcn Button`，
+消息/确认弹窗使用 :class:`shadcn Dialog` 的 :class:`AdaptiveDialog` 子类扩展
+（增加内容区随窗口自适应并在缩放时更新的能力）。
+"""
 
 import unicodedata
 
 import flet as ft
+import flet_shadcn_ui as shad
 
 from models import ParamKind, ParamSource
 
 SOURCE_OPTIONS = [
-    ft.dropdown.Option(key=ParamSource.ENV.value, text="环境变量"),
-    ft.dropdown.Option(key=ParamSource.OPTION.value, text="pytest 选项"),
+    shad.SelectOption(value=ParamSource.ENV.value, text="环境变量"),
+    shad.SelectOption(value=ParamSource.OPTION.value, text="pytest 选项"),
 ]
 
 PARAM_KIND_OPTIONS = [
-    ft.dropdown.Option(key=ParamKind.VALUE.value, text="键值"),
-    ft.dropdown.Option(key=ParamKind.FLAG.value, text="开关"),
+    shad.SelectOption(value=ParamKind.VALUE.value, text="键值"),
+    shad.SelectOption(value=ParamKind.FLAG.value, text="开关"),
 ]
 
 # 必填项未填写时的统一错误提示
 REQUIRED = "必填项不能为空"
 
+# Windows 自带的微软雅黑同时覆盖中英文字形，避免系统字体回退到不同字体造成同行文字粗细/大小不一
+APP_FONT_FAMILY = "Microsoft YaHei"
+
+
+def font_text(text, **kwargs) -> ft.Text:
+    """使用统一应用字体的文本控件。"""
+    kwargs.setdefault("font_family", APP_FONT_FAMILY)
+    return ft.Text(str(text), **kwargs)
+
 
 def page_title(text: str, expand: bool = False) -> ft.Text:
     """统一的页面大标题；``expand=True`` 用于标题行内占位（右侧放操作按钮）。"""
-    return ft.Text(text, size=28, weight=ft.FontWeight.BOLD, expand=expand)
+    return font_text(
+        text,
+        size=28,
+        weight=ft.FontWeight.BOLD,
+        expand=expand,
+    )
 
 
 def section_title(text: str) -> ft.Text:
     """统一的表单分节标题。"""
-    return ft.Text(text, size=16, weight=ft.FontWeight.BOLD)
+    return font_text(text, size=16, weight=ft.FontWeight.BOLD)
 
 
 def empty_hint(text: str) -> ft.Text:
     """统一的空状态提示文案。"""
-    return ft.Text(text, color=ft.Colors.GREY)
+    return font_text(text, color=ft.Colors.GREY)
 
 
 def required_error(value: str, show_errors: bool, message: str = REQUIRED) -> str | None:
@@ -44,21 +64,245 @@ def required_error(value: str, show_errors: bool, message: str = REQUIRED) -> st
     return message if show_errors and not (value or "").strip() else None
 
 
+def field_label(text, color=None) -> ft.Text:
+    """统一表单字段标签字体（14px 常规字重），避免同行标签粗细/字号不一致。"""
+    return font_text(
+        text,
+        size=14,
+        weight=ft.FontWeight.W_400,
+        color=color or ft.Colors.ON_SURFACE,
+    )
+
+
+def Select(*, label=None, error_text=None, **kwargs):
+    """Shadcn Select 包装：字段标签统一使用 field_label 字号/字重。"""
+    if isinstance(label, str):
+        label = field_label(label, ft.Colors.RED if error_text else None)
+    return shad.Select(label=label, error_text=error_text, **kwargs)
+
+
+def Button(content=None, *args, **kwargs):
+    """Shadcn Button 包装：文字内容统一应用字体与字重。"""
+    if isinstance(content, str):
+        content = font_text(content, weight=ft.FontWeight.W_400)
+    return shad.Button(content, *args, **kwargs)
+
+
+def AccordionItem(*args, title=None, **kwargs):
+    """Shadcn AccordionItem 包装：标题文字统一应用字体与字重。"""
+    if isinstance(title, str):
+        title = font_text(title, weight=ft.FontWeight.W_400)
+    return shad.AccordionItem(*args, title=title, **kwargs)
+
+
+def Checkbox(*args, label=None, **kwargs):
+    """Shadcn Checkbox 包装：标签文字统一应用字体与字重。"""
+    if isinstance(label, str):
+        label = field_label(label)
+    return shad.Checkbox(*args, label=label, **kwargs)
+
+
+def Switch(*args, label=None, **kwargs):
+    """Shadcn Switch 包装：标签文字统一应用字体与字重。"""
+    if isinstance(label, str):
+        label = field_label(label)
+    return shad.Switch(*args, label=label, **kwargs)
+
+
+class Input(ft.Column):
+    """Shadcn 风格输入框（Flet TextField 实现，聚焦边框为 1px 灰色细线且不超出控件边界）。"""
+
+    def __init__(
+        self,
+        label=None,
+        value: str = "",
+        *,
+        placeholder=None,
+        error_text: str | None = None,
+        on_change=None,
+        on_submit=None,
+        on_blur=None,
+        data=None,
+        expand=None,
+        width=None,
+        disabled=False,
+        read_only=False,
+        password=False,
+        multiline=False,
+        min_lines=None,
+        max_lines=None,
+        key=None,
+        tooltip=None,
+    ):
+        self._label = label
+        has_error = bool(error_text)
+        controls: list[ft.Control] = []
+        if label is not None:
+            controls.append(
+                field_label(
+                    label,
+                    ft.Colors.RED if has_error else None,
+                )
+            )
+        normal_border = ft.Colors.RED if has_error else ft.Colors.GREY_300
+        focused_border = ft.Colors.RED if has_error else ft.Colors.GREY_500
+        self._field = ft.TextField(
+            value=value,
+            hint_text=str(placeholder) if placeholder is not None else None,
+            hint_style=ft.TextStyle(
+                font_family=APP_FONT_FAMILY,
+                size=14,
+                color=ft.Colors.GREY_400,
+            ),
+            text_style=ft.TextStyle(
+                font_family=APP_FONT_FAMILY,
+                size=14,
+                color=ft.Colors.ON_SURFACE,
+            ),
+            on_change=on_change,
+            on_submit=on_submit,
+            on_blur=on_blur,
+            data=data,
+            key=key,
+            tooltip=tooltip,
+            disabled=disabled,
+            read_only=read_only,
+            password=password,
+            multiline=multiline,
+            min_lines=min_lines,
+            max_lines=max_lines,
+            text_vertical_align=ft.VerticalAlignment.CENTER,
+            cursor_color=ft.Colors.ON_SURFACE,
+            border={
+                ft.ControlState.DEFAULT: ft.OutlineInputBorder(
+                    side=ft.BorderSide(1, normal_border),
+                    border_radius=6,
+                ),
+                ft.ControlState.FOCUSED: ft.OutlineInputBorder(
+                    side=ft.BorderSide(1, focused_border),
+                    border_radius=6,
+                ),
+                ft.ControlState.DISABLED: ft.OutlineInputBorder(
+                    side=ft.BorderSide(1, ft.Colors.GREY_200),
+                    border_radius=6,
+                ),
+            },
+            filled=True,
+            fill_color=ft.Colors.WHITE,
+            bgcolor=ft.Colors.WHITE,
+            focused_bgcolor=ft.Colors.WHITE,
+            focus_color=ft.Colors.WHITE,
+            height=None if multiline else 38,
+            content_padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+        )
+        controls.append(self._field)
+        if error_text:
+            controls.append(
+                font_text(error_text, size=12, color=ft.Colors.RED)
+            )
+        column_kwargs = {
+            "spacing": 4,
+            "tight": True,
+            "horizontal_alignment": ft.CrossAxisAlignment.STRETCH,
+        }
+        if expand is not None:
+            column_kwargs["expand"] = expand
+        if width is not None:
+            column_kwargs["width"] = width
+        super().__init__(controls=controls, **column_kwargs)
+
+    @property
+    def label(self):
+        return self._label
+
+    @property
+    def value(self) -> str:
+        return self._field.value
+
+    @value.setter
+    def value(self, value: str) -> None:
+        self._field.value = value
+
+
+def Textarea(
+    value: str = "",
+    *,
+    min_height: float = 80,
+    max_height: float = 500,
+    resizable: bool = True,
+    on_change=None,
+    placeholder=None,
+    disabled=False,
+    read_only=False,
+    data=None,
+    key=None,
+    tooltip=None,
+):
+    """Shadcn 风格多行输入框（Focus 边框同样为 1px 灰色细线）。"""
+    return ft.TextField(
+        value=value,
+        hint_text=str(placeholder) if placeholder is not None else None,
+        hint_style=ft.TextStyle(
+            font_family=APP_FONT_FAMILY,
+            size=14,
+            color=ft.Colors.GREY_400,
+        ),
+        text_style=ft.TextStyle(
+            font_family=APP_FONT_FAMILY,
+            size=14,
+            color=ft.Colors.ON_SURFACE,
+        ),
+        on_change=on_change,
+        data=data,
+        key=key,
+        tooltip=tooltip,
+        disabled=disabled,
+        read_only=read_only,
+        multiline=True,
+        min_height=min_height,
+        max_height=max_height,
+        cursor_color=ft.Colors.ON_SURFACE,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(
+                side=ft.BorderSide(1, ft.Colors.GREY_300),
+                border_radius=6,
+            ),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(
+                side=ft.BorderSide(1, ft.Colors.GREY_500),
+                border_radius=6,
+            ),
+            ft.ControlState.DISABLED: ft.OutlineInputBorder(
+                side=ft.BorderSide(1, ft.Colors.GREY_200),
+                border_radius=6,
+            ),
+        },
+        filled=True,
+        fill_color=ft.Colors.WHITE,
+        bgcolor=ft.Colors.WHITE,
+        focused_bgcolor=ft.Colors.WHITE,
+        focus_color=ft.Colors.WHITE,
+        content_padding=ft.Padding.symmetric(horizontal=12, vertical=10),
+    )
+
+
 def btn(label, on_click, primary=False, disabled=False, color=None):
-    """统一风格的操作按钮。"""
-    if disabled:
-        text_color, bg = ft.Colors.GREY, ft.Colors.with_opacity(0.05, ft.Colors.GREY)
+    """统一风格的操作按钮：映射为 Shadcn Button 的 primary/destructive/outline 变体。"""
+    extra = {}
+    if primary:
+        variant = shad.ButtonVariant.PRIMARY
+    elif color == ft.Colors.RED:
+        variant = shad.ButtonVariant.DESTRUCTIVE
+    elif color is not None:
+        variant = shad.ButtonVariant.OUTLINE
+        extra["color"] = color
     else:
-        text_color = color or (ft.Colors.WHITE if primary else ft.Colors.BLUE)
-        bg = ft.Colors.BLUE if primary else ft.Colors.with_opacity(0.08, ft.Colors.BLUE)
-    return ft.Container(
-        content=ft.Text(label, color=text_color),
-        bgcolor=bg,
-        padding=10,
-        border_radius=8,
-        ink=True,
+        variant = shad.ButtonVariant.OUTLINE
+    return Button(
+        font_text(label, weight=ft.FontWeight.W_400),
+        variant=variant,
         disabled=disabled,
         on_click=on_click,
+        **extra,
     )
 
 
@@ -179,6 +423,42 @@ def fit_message_dialog_body_size(
     return width, height
 
 
+class AdaptiveDialog(shad.Dialog):
+    """Shadcn Dialog 子类：内容区按窗口可用空间自适应，并跟随窗口缩放。"""
+
+    def fit_content(self, page, measure) -> None:
+        body = self.content
+        if body is None:
+            return
+
+        def apply_size(event=None) -> None:
+            window_width = getattr(event, "width", None) or getattr(page, "width", None)
+            window_height = getattr(event, "height", None) or getattr(page, "height", None)
+            width, height = measure(window_width, window_height)
+            body.width = width
+            body.height = height
+
+        def on_resize(event=None) -> None:
+            apply_size(event)
+            page.update()
+
+        self._unbind_resize = bind_page_resize(page, on_resize)
+        self._apply_size = apply_size
+        apply_size()
+
+    def refit(self, event=None) -> None:
+        apply_size = getattr(self, "_apply_size", None)
+        if callable(apply_size):
+            apply_size(event)
+
+    def release(self) -> None:
+        unbind = getattr(self, "_unbind_resize", None)
+        if callable(unbind):
+            unbind()
+        self._unbind_resize = None
+        self._apply_size = None
+
+
 def _show_adaptive_message_dialog(title: str, message: str, build_actions) -> None:
     """消息/确认对话框共用实现：内容驱动尺寸，并随窗口缩放更新。"""
     page = ft.context.page
@@ -189,49 +469,34 @@ def _show_adaptive_message_dialog(title: str, message: str, build_actions) -> No
             tight=True,
         ),
     )
+    dialog: AdaptiveDialog | None = None
 
-    def apply_size(event=None):
-        window_width = getattr(event, "width", None) or getattr(page, "width", None)
-        window_height = getattr(event, "height", None) or getattr(page, "height", None)
-        width, height = fit_message_dialog_body_size(
+    def close_dialog(e=None):
+        if dialog is not None:
+            dialog.release()
+        page.pop_dialog()
+
+    def dismiss(_=None):
+        if dialog is not None:
+            dialog.release()
+
+    def measure(window_width, window_height):
+        return fit_message_dialog_body_size(
             message,
             window_width=window_width,
             window_height=window_height,
         )
-        body.width = width
-        body.height = height
 
-    unbind_resize = None
-
-    def close_dialog(e=None):
-        if unbind_resize is not None:
-            unbind_resize()
-        page.pop_dialog()
-
-    def on_resize(event=None):
-        apply_size(event)
-        page.update()
-
-    unbind_resize = bind_page_resize(page, on_resize)
-
-    def dismiss(_=None):
-        if unbind_resize is not None:
-            unbind_resize()
-
-    apply_size()
-    page.show_dialog(
-        ft.AlertDialog(
-            modal=True,
-            title=ft.Text(title),
-            content=body,
-            inset_padding=16,
-            content_padding=20,
-            title_padding=20,
-            actions_padding=16,
-            actions=build_actions(close_dialog),
-            on_dismiss=dismiss,
-        )
+    dialog = AdaptiveDialog(
+        modal=True,
+        variant=shad.DialogVariant.ALERT,
+        title=ft.Text(title),
+        content=body,
+        actions=build_actions(close_dialog),
+        on_dismiss=dismiss,
     )
+    dialog.fit_content(page, measure)
+    page.show_dialog(dialog)
 
 
 def show_message(message: str, title: str = "提示") -> None:

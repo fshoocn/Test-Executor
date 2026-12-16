@@ -9,8 +9,8 @@ from services.json_store import JsonListStore
 
 def _sample_script() -> Script:
     return Script(
-        name="smoke",
-        description="冒烟测试",
+        name="测试脚本",
+        description="这是一个测试脚本",
         path=Path("tests/smoke"),
         cases=[
             CaseSet(

@@ -9,6 +9,7 @@
 from dataclasses import replace
 
 import flet as ft
+import flet_shadcn_ui as shad
 
 from models import (
     CaseGate,
@@ -34,12 +35,19 @@ from services.notify_help import NOTIFY_TEMPLATE_HELP
 from services.template_engine import TemplateError
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
-    bind_page_resize,
+    AccordionItem,
+    AdaptiveDialog,
+    Button,
+    Checkbox,
+    Input,
+    Select,
+    Textarea,
     btn,
     confirm_dialog,
     empty_hint,
     estimate_dialog_width,
     fit_dialog_size,
+    font_text,
     page_title,
     required_error,
     section_title,
@@ -47,27 +55,27 @@ from views.ui_kit import (
 )
 
 FAILURE_OPTIONS = [
-    ft.dropdown.Option(key=FailureAction.STOP.value, text="必须全部通过才继续"),
-    ft.dropdown.Option(key=FailureAction.CONTINUE.value, text="失败不影响后续任务"),
-    ft.dropdown.Option(key=FailureAction.CASES.value, text="指定用例满足条件才继续"),
+    shad.SelectOption(value=FailureAction.STOP.value, text="必须全部通过才继续"),
+    shad.SelectOption(value=FailureAction.CONTINUE.value, text="失败不影响后续任务"),
+    shad.SelectOption(value=FailureAction.CASES.value, text="指定用例满足条件才继续"),
 ]
 
 CASE_RULE_OPTIONS = [
-    ft.dropdown.Option(key=CasePassRule.ALL.value, text="所选用例全部通过"),
-    ft.dropdown.Option(key=CasePassRule.ANY.value, text="所选用例任一通过"),
+    shad.SelectOption(value=CasePassRule.ALL.value, text="所选用例全部通过"),
+    shad.SelectOption(value=CasePassRule.ANY.value, text="所选用例任一通过"),
 ]
 
 NOTIFY_MODE_OPTIONS = [
-    ft.dropdown.Option(
-        key=NotificationMode.PLAN_START.value,
+    shad.SelectOption(
+        value=NotificationMode.PLAN_START.value,
         text="测试开始前发送通知",
     ),
-    ft.dropdown.Option(
-        key=NotificationMode.TASK_END.value,
+    shad.SelectOption(
+        value=NotificationMode.TASK_END.value,
         text="每个测试任务结束后发送通知",
     ),
-    ft.dropdown.Option(
-        key=NotificationMode.PLAN_END.value,
+    shad.SelectOption(
+        value=NotificationMode.PLAN_END.value,
         text="测试计划结束后发送一次汇总通知",
     ),
 ]
@@ -93,31 +101,33 @@ def _plan_param_row(i, p: TaskParam, summary: str, cb):
     label = ft.Text(
         f"{p.name}（{_SOURCE_LABELS[p.source]}）",
         width=260,
+        size=14,
+        weight=ft.FontWeight.W_400,
         overflow=ft.TextOverflow.ELLIPSIS,
         tooltip=p.name,
     )
     if p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG:
-        value_control = ft.Checkbox(
+        value_control = Checkbox(
             # label="批量值：勾选时传递该选项",
             value=p.value.strip().lower() == "true",
             tooltip=f"{summary}（需要任务默认值时请移出批量值）",
             on_change=lambda e, i=i: cb["param_flag"](i, e),
         )
     elif p.choices:
-        value_control = ft.Dropdown(
+        value_control = Select(
             label="值",
             value=p.value if p.value in p.choices else None,
-            options=[ft.dropdown.Option(key=c, text=c) for c in p.choices],
-            hint_text=f"{summary}（留空沿用默认取值）",
+            options=[shad.SelectOption(value=c, text=c) for c in p.choices],
+            placeholder=f"{summary}（留空沿用默认取值）",
             expand=True,
-            on_select=lambda e, i=i: cb["param_change_dropdown"](i, e),
+            on_change=lambda e, i=i: cb["param_change_dropdown"](i, e),
         )
     else:
-        value_control = ft.TextField(
+        value_control = Input(
             label="值",
             value=p.value,
             expand=True,
-            hint_text=(
+            placeholder=(
                 f"{summary}（留空沿用默认取值；"
                 "支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S）"
             ),
@@ -127,11 +137,10 @@ def _plan_param_row(i, p: TaskParam, summary: str, cb):
         [
             label,
             value_control,
-            ft.Container(
-                content=ft.Icon(ft.Icons.DELETE_OUTLINE, size=18, color=ft.Colors.RED),
-                padding=6,
-                border_radius=6,
-                ink=True,
+            shad.IconButton(
+                icon=shad.LucideIcons.TRASH_2,
+                variant=shad.ButtonVariant.GHOST,
+                color=ft.Colors.RED,
                 tooltip="移出批量值（各任务单独设置或使用默认值）",
                 on_click=lambda e, i=i: cb["param_remove"](i),
             ),
@@ -146,8 +155,8 @@ def _param_add_row(draft, plan_task_list, cb):
     in_batch = {p.key for p in draft.params if p.name}
     templates = plan_service.task_defaults(plan_task_list)
     options = [
-        ft.dropdown.Option(
-            key=plan_service.param_id(p),
+        shad.SelectOption(
+            value=plan_service.param_id(p),
             text=(
                 f"{p.name}（{_SOURCE_LABELS[p.source]}）  "
                 f"{plan_service.default_summary(plan_task_list, p.key)}"
@@ -158,17 +167,17 @@ def _param_add_row(draft, plan_task_list, cb):
     ]
     return ft.Row(
         [
-            ft.Dropdown(
+            Select(
                 label="添加批量值参数",
                 options=options,
-                hint_text=(
+                placeholder=(
                     "选择参数加入批量值（同名只填一次、计划内共享）"
                     if options
                     else "所选任务的参数均已在批量值中"
                 ),
                 disabled=not options,
                 expand=True,
-                on_select=cb["param_add"],
+                on_change=cb["param_add"],
             ),
         ],
         spacing=10,
@@ -189,6 +198,8 @@ def _override_row(
     label = ft.Text(
         f"{p.name}（{_SOURCE_LABELS[p.source]}）",
         width=260,
+        size=14,
+        weight=ft.FontWeight.W_400,
         overflow=ft.TextOverflow.ELLIPSIS,
         tooltip=p.name,
     )
@@ -200,34 +211,34 @@ def _override_row(
     if not in_batch:
         if flag_default:
             default_text = "勾选" if p.value.strip().lower() == "true" else "不勾选"
-            control = ft.Dropdown(
+            control = Select(
                 label="单任务值",
                 value=current,
                 options=[
-                    ft.dropdown.Option(key="", text=f"任务默认值（{default_text}）"),
-                    ft.dropdown.Option(key="true", text="勾选"),
-                    ft.dropdown.Option(key="false", text="不勾选"),
+                    shad.SelectOption(value="", text=f"任务默认值（{default_text}）"),
+                    shad.SelectOption(value="true", text="勾选"),
+                    shad.SelectOption(value="false", text="不勾选"),
                 ],
                 expand=True,
-                on_select=on_change,
+                on_change=on_change,
             )
         elif p.choices:
-            control = ft.Dropdown(
+            control = Select(
                 label="单任务值",
                 value=current if current else (p.value if p.value in p.choices else ""),
                 options=[
-                    ft.dropdown.Option(key="", text=f"任务默认值（{p.value or '-'}）"),
-                    *[ft.dropdown.Option(key=c, text=c) for c in p.choices],
+                    shad.SelectOption(value="", text=f"任务默认值（{p.value or '-'}）"),
+                    *[shad.SelectOption(value=c, text=c) for c in p.choices],
                 ],
                 expand=True,
-                on_select=on_change,
+                on_change=on_change,
             )
         else:
-            control = ft.TextField(
+            control = Input(
                 label="单任务值",
                 value=current or p.value,
                 expand=True,
-                hint_text=(
+                placeholder=(
                     f"不在批量值中，直接设置该任务的参数值；留空使用任务默认值：{p.value or '-'}；"
                     "支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S"
                 ),
@@ -235,34 +246,34 @@ def _override_row(
             )
     elif flag_default:
         inherited_text = "勾选" if inherited.strip().lower() == "true" else "不勾选"
-        control = ft.Dropdown(
+        control = Select(
             label="单任务覆盖",
             value=current,
             options=[
-                ft.dropdown.Option(key="", text=f"沿用{note}（{inherited_text}）"),
-                ft.dropdown.Option(key="true", text="勾选"),
-                ft.dropdown.Option(key="false", text="不勾选"),
+                shad.SelectOption(value="", text=f"沿用{note}（{inherited_text}）"),
+                shad.SelectOption(value="true", text="勾选"),
+                shad.SelectOption(value="false", text="不勾选"),
             ],
             expand=True,
-            on_select=on_change,
+            on_change=on_change,
         )
     elif p.choices:
-        control = ft.Dropdown(
+        control = Select(
             label="单任务覆盖",
             value=current if current in p.choices else "",
             options=[
-                ft.dropdown.Option(key="", text=f"沿用{note}（{inherited or '-'}）"),
-                *[ft.dropdown.Option(key=c, text=c) for c in p.choices],
+                shad.SelectOption(value="", text=f"沿用{note}（{inherited or '-'}）"),
+                *[shad.SelectOption(value=c, text=c) for c in p.choices],
             ],
             expand=True,
-            on_select=on_change,
+            on_change=on_change,
         )
     else:
-        control = ft.TextField(
+        control = Input(
             label="单任务覆盖",
             value=current,
             expand=True,
-            hint_text=(
+            placeholder=(
                 f"留空沿用{note}：{inherited or '-'}；"
                 "支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S"
             ),
@@ -275,15 +286,22 @@ def _override_row(
     )
 
 
-def _override_sections(draft, tasks, cb):
-    """按任务分组的单任务参数区域。
+def _override_sections(
+    draft,
+    tasks,
+    cb,
+    *,
+    open_tasks: list[str] | None = None,
+    on_open_change=None,
+):
+    """按任务分组的单任务参数区域（Shadcn Accordion）。
 
     批量值参数默认沿用批量值（可单独覆盖）；不在批量值中的参数视为已
     单独设置，默认填入任务默认值。
     """
     plan_task_list = plan_service.plan_tasks(draft, tasks)
     batch = {p.key: p.value for p in draft.params if p.name}
-    sections = []
+    items: list[shad.AccordionItem] = []
     for task in plan_task_list:
         params = list(plan_service.task_defaults([task]).values())
         if not params:
@@ -312,15 +330,29 @@ def _override_sections(draft, tasks, cb):
                     cb,
                 )
             )
-        sections.append(
-            ft.ExpansionTile(
-                title=ft.Text(f"{task.name}（已覆盖 {covered} / {len(params)} 项）"),
-                controls=[ft.Column(rows, spacing=8)],
+        items.append(
+            AccordionItem(
+                value=task.id,
+                title=f"{task.name}（已覆盖 {covered} / {len(params)} 项）",
+                content=ft.Column(rows, spacing=8),
             )
         )
-    if not sections:
+    if not items:
         return [ft.Text("所选任务没有可单独覆盖的参数", color=ft.Colors.GREY)]
-    return sections
+    item_values = {item.value for item in items}
+    value = [task_id for task_id in (open_tasks or []) if task_id in item_values]
+    return [
+        shad.Accordion(
+            multiple=True,
+            value=value,
+            items=items,
+            on_change=(
+                (lambda e: on_open_change(list(e.control.value or [])))
+                if on_open_change is not None
+                else None
+            ),
+        )
+    ]
 
 
 def _task_selection_ui(draft, tasks, cb):
@@ -331,10 +363,10 @@ def _task_selection_ui(draft, tasks, cb):
     for task in tasks:
         selected = task.id in draft.task_ids
         available_cards.append(
-            ft.Container(
+            shad.Card(
                 content=ft.Row(
                     [
-                        ft.Checkbox(
+                        Checkbox(
                             value=selected,
                             data=task.id,
                             on_change=cb["task_toggle"],
@@ -376,11 +408,6 @@ def _task_selection_ui(draft, tasks, cb):
                     if selected
                     else None
                 ),
-                border=ft.Border.all(
-                    1,
-                    ft.Colors.BLUE if selected else ft.Colors.GREY_300,
-                ),
-                border_radius=10,
                 padding=10,
             )
         )
@@ -409,66 +436,39 @@ def _task_selection_ui(draft, tasks, cb):
         move_controls: list[ft.Control] = []
         can_move_up = position > 0
         move_controls.append(
-            ft.Container(
-                content=ft.Icon(
-                    ft.Icons.ARROW_UPWARD,
-                    size=18,
-                    color=ft.Colors.BLUE if can_move_up else ft.Colors.GREY_400,
-                ),
+            shad.IconButton(
+                icon=shad.LucideIcons.ARROW_UP,
+                variant=shad.ButtonVariant.OUTLINE,
+                icon_size=16,
                 width=32,
                 height=32,
-                border=ft.Border.all(
-                    1,
-                    ft.Colors.BLUE if can_move_up else ft.Colors.GREY_300,
-                ),
-                border_radius=7,
-                alignment=ft.Alignment.CENTER,
-                ink=can_move_up,
-                on_click=(
-                    (lambda e, n=task_id: cb["task_move"](n, -1))
-                    if can_move_up
-                    else None
-                ),
+                color=ft.Colors.BLUE if can_move_up else ft.Colors.GREY_400,
+                disabled=not can_move_up,
+                on_click=lambda e, n=task_id: cb["task_move"](n, -1),
             )
         )
         can_move_down = position < total - 1
         move_controls.append(
-            ft.Container(
-                content=ft.Icon(
-                    ft.Icons.ARROW_DOWNWARD,
-                    size=18,
-                    color=ft.Colors.BLUE if can_move_down else ft.Colors.GREY_400,
-                ),
+            shad.IconButton(
+                icon=shad.LucideIcons.ARROW_DOWN,
+                variant=shad.ButtonVariant.OUTLINE,
+                icon_size=16,
                 width=32,
                 height=32,
-                border=ft.Border.all(
-                    1,
-                    ft.Colors.BLUE if can_move_down else ft.Colors.GREY_300,
-                ),
-                border_radius=7,
-                alignment=ft.Alignment.CENTER,
-                ink=can_move_down,
-                on_click=(
-                    (lambda e, n=task_id: cb["task_move"](n, 1))
-                    if can_move_down
-                    else None
-                ),
+                color=ft.Colors.BLUE if can_move_down else ft.Colors.GREY_400,
+                disabled=not can_move_down,
+                on_click=lambda e, n=task_id: cb["task_move"](n, 1),
             )
         )
 
         card_controls: list[ft.Control] = [
-            ft.Container(
-                content=ft.Text(
-                    str(position + 1),
-                    size=13,
-                    weight=ft.FontWeight.BOLD,
-                    color=ft.Colors.WHITE,
+            shad.Badge(
+                str(position + 1),
+                variant=(
+                    shad.BadgeVariant.DESTRUCTIVE
+                    if missing
+                    else shad.BadgeVariant.PRIMARY
                 ),
-                width=34,
-                height=34,
-                border_radius=17,
-                alignment=ft.Alignment.CENTER,
-                bgcolor=ft.Colors.RED if missing else ft.Colors.BLUE,
             ),
             ft.Column(
                 [
@@ -504,13 +504,13 @@ def _task_selection_ui(draft, tasks, cb):
         if draft.needs_failure_action(task_id):
             action = draft.failure_action(task_id)
             card_controls.append(
-                ft.Dropdown(
+                Select(
                     label="失败处理",
                     value=action.value,
                     options=FAILURE_OPTIONS,
                     width=220,
                     data=task_id,
-                    on_select=cb["task_failure"],
+                    on_change=cb["task_failure"],
                 )
             )
             if action == FailureAction.CASES:
@@ -563,17 +563,12 @@ def _task_selection_ui(draft, tasks, cb):
             spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
-        card = ft.Container(
+        card = shad.Card(
             content=(
                 ft.Column([card_row, gate_summary_bar], spacing=6)
                 if gate_summary_bar is not None
                 else card_row
             ),
-            border=ft.Border.all(
-                1,
-                ft.Colors.RED if missing else ft.Colors.GREY_300,
-            ),
-            border_radius=10,
             bgcolor=(
                 ft.Colors.with_opacity(0.04, ft.Colors.RED)
                 if missing
@@ -625,7 +620,7 @@ def _task_selection_ui(draft, tasks, cb):
             )
         )
 
-    available_panel = ft.Container(
+    available_panel = shad.Card(
         content=ft.Column(
             [
                 ft.Row(
@@ -649,14 +644,11 @@ def _task_selection_ui(draft, tasks, cb):
             spacing=8,
         ),
         height=300,
-        border=ft.Border.all(1, ft.Colors.GREY_300),
-        border_radius=10,
         padding=10,
-        bgcolor=ft.Colors.with_opacity(0.015, ft.Colors.GREY),
         expand=True,
     )
 
-    selected_panel = ft.Container(
+    selected_panel = shad.Card(
         content=ft.Column(
             [
                 ft.Row(
@@ -680,10 +672,7 @@ def _task_selection_ui(draft, tasks, cb):
             spacing=8,
         ),
         height=300,
-        border=ft.Border.all(1, ft.Colors.GREY_300),
-        border_radius=10,
         padding=10,
-        bgcolor=ft.Colors.with_opacity(0.015, ft.Colors.GREY),
         expand=True,
     )
 
@@ -704,7 +693,19 @@ def notification_templates_visible(draft, channels) -> bool:
     return any(channel.id in selected for channel in channels)
 
 
-def _plan_form(title, draft, tasks, channels, show_errors, cb):
+def _plan_form(
+    title,
+    draft,
+    tasks,
+    channels,
+    show_errors,
+    cb,
+    *,
+    override_open: list[str] | None = None,
+    on_override_open_change=None,
+    mode_menu_open: bool = False,
+    on_mode_menu_open_change=None,
+):
     """新建/编辑测试计划的表单。"""
     plan_task_list = plan_service.plan_tasks(draft, tasks)
     param_rows = [
@@ -721,7 +722,7 @@ def _plan_form(title, draft, tasks, channels, show_errors, cb):
     notify_rows = []
     for c in channels:
         notify_rows.append(
-            ft.Checkbox(
+            Checkbox(
                 label=f"{c.name}（{'已启用' if c.enabled else '已停用'}）",
                 value=c.id in draft.notify_channel_ids,
                 data=c.id,
@@ -746,54 +747,70 @@ def _plan_form(title, draft, tasks, channels, show_errors, cb):
             if mode in draft.notify_modes
         ]
         mode_summary = "、".join(selected_modes) if selected_modes else "未选择通知模式"
+
+        def toggle_mode_menu(_=None):
+            if on_mode_menu_open_change is not None:
+                on_mode_menu_open_change(not mode_menu_open)
+
+        def dismiss_mode_menu(_=None):
+            if on_mode_menu_open_change is not None:
+                on_mode_menu_open_change(False)
+
+        mode_trigger = Button(
+            content=ft.Row(
+                [
+                    ft.Icon(shad.LucideIcons.BELL, size=18),
+                    ft.Column(
+                        [
+                            font_text(
+                                "通知模式",
+                                size=12,
+                                color=ft.Colors.GREY,
+                            ),
+                            font_text(
+                                mode_summary,
+                                size=13,
+                                weight=ft.FontWeight.W_400,
+                            ),
+                        ],
+                        spacing=1,
+                        tight=True,
+                    ),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            variant=shad.ButtonVariant.OUTLINE,
+            width=360,
+            on_click=toggle_mode_menu,
+        )
+        mode_popover = shad.Popover(
+            content=mode_trigger,
+            popover=shad.Card(
+                content=ft.Column(
+                    [
+                        Checkbox(
+                            label=option.text,
+                            value=NotificationMode(option.value) in draft.notify_modes,
+                            data=option.value,
+                            on_change=cb["notify_mode_toggle"],
+                        )
+                        for option in NOTIFY_MODE_OPTIONS
+                    ],
+                    spacing=4,
+                    tight=True,
+                ),
+                padding=8,
+            ),
+            open=mode_menu_open,
+            close_on_tap_outside=True,
+            on_dismiss=dismiss_mode_menu,
+        )
+
         notification_controls = [
             ft.Row(
                 [
-                    ft.PopupMenuButton(
-                        content=ft.Container(
-                            content=ft.Row(
-                                [
-                                    ft.Icon(ft.Icons.NOTIFICATIONS_NONE, size=18),
-                                    ft.Column(
-                                        [
-                                            ft.Text(
-                                                "通知模式",
-                                                size=12,
-                                                color=ft.Colors.GREY,
-                                            ),
-                                            ft.Text(
-                                                mode_summary,
-                                                size=13,
-                                                weight=ft.FontWeight.W_400,
-                                            ),
-                                        ],
-                                        spacing=1,
-                                        tight=True,
-                                    ),
-                                ],
-                                spacing=8,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            ),
-                            border=ft.Border.all(1, ft.Colors.GREY_400),
-                            border_radius=8,
-                            padding=10,
-                            width=360,
-                        ),
-                        menu_position=ft.PopupMenuPosition.UNDER,
-                        items=[
-                            ft.PopupMenuItem(
-                                content=option.text,
-                                checked=NotificationMode(option.key) in draft.notify_modes,
-                                data=option.key,
-                                on_click=cb["notify_mode_toggle"],
-                                label_text_style=ft.TextStyle(
-                                    size=13,
-                                    weight=ft.FontWeight.W_400,
-                                ),
-                            )
-                            for option in NOTIFY_MODE_OPTIONS
-                        ],
-                    ),
+                    mode_popover,
                     btn(
                         "通知模板配置",
                         cb["open_notification_templates"],
@@ -810,14 +827,14 @@ def _plan_form(title, draft, tasks, channels, show_errors, cb):
             ft.Text(title, size=20, weight=ft.FontWeight.BOLD),
             ft.Row(
                 [
-                    ft.TextField(
+                    Input(
                         label="计划名（必填）",
                         value=draft.name,
                         expand=True,
-                        error=required_error(draft.name, show_errors),
+                        error_text=required_error(draft.name, show_errors),
                         on_change=lambda e: cb["field"]("name", e),
                     ),
-                    ft.TextField(
+                    Input(
                         label="描述",
                         value=draft.description,
                         expand=True,
@@ -831,7 +848,7 @@ def _plan_form(title, draft, tasks, channels, show_errors, cb):
             ),
             _task_selection_ui(draft, tasks, cb),
             section_title("通知渠道（可多选）"),
-            ft.Container(
+            shad.Card(
                 content=ft.Column(
                     notify_rows
                     or [ft.Text("暂无通知渠道，请先在通知页创建", color=ft.Colors.GREY)],
@@ -839,8 +856,6 @@ def _plan_form(title, draft, tasks, channels, show_errors, cb):
                     scroll=ft.ScrollMode.AUTO,
                 ),
                 height=120,
-                border=ft.Border.all(1, ft.Colors.GREY_300),
-                border_radius=8,
                 padding=10,
             ),
             *(
@@ -848,11 +863,14 @@ def _plan_form(title, draft, tasks, channels, show_errors, cb):
                     ft.Row(
                         [
                             section_title("通知模式与模板"),
-                            ft.IconButton(
-                                icon=ft.Icons.HELP_OUTLINE,
-                                icon_size=18,
-                                tooltip="查看模板变量与用法",
-                                on_click=cb["notify_template_help"],
+                            shad.Tooltip(
+                                message="查看模板变量与用法",
+                                content=shad.IconButton(
+                                    icon=shad.LucideIcons.CIRCLE_HELP,
+                                    variant=shad.ButtonVariant.GHOST,
+                                    icon_size=18,
+                                    on_click=cb["notify_template_help"],
+                                ),
                             ),
                         ],
                         spacing=4,
@@ -873,7 +891,13 @@ def _plan_form(title, draft, tasks, channels, show_errors, cb):
             *param_rows,
             _param_add_row(draft, plan_task_list, cb),
             section_title("单任务参数（批量值参数留空沿用批量值；不在批量值中的参数视为已单独设置，默认填入任务默认值）"),
-            *_override_sections(draft, tasks, cb),
+            *_override_sections(
+                draft,
+                tasks,
+                cb,
+                open_tasks=override_open,
+                on_open_change=on_override_open_change,
+            ),
             ft.Row(
                 [
                     btn("保存", cb["save"], primary=True),
@@ -914,6 +938,7 @@ def _open_case_gate_dialog(page, task, task_id, gate, on_save):
         case_row_height * len(available_keys) + 12 if available_keys else 0
     )
     error_active = False
+    dialog: AdaptiveDialog | None = None
 
     error_text = ft.Text("", size=12, color=ft.Colors.RED, visible=False)
     count_text = ft.Text(
@@ -921,11 +946,15 @@ def _open_case_gate_dialog(page, task, task_id, gate, on_save):
         size=12,
         color=ft.Colors.GREY,
     )
-    checks: list[ft.Checkbox] = []
+    checks: list[shad.Checkbox] = []
 
     def on_dialog_rule_change(event):
         nonlocal dialog_rule
         dialog_rule = CasePassRule(event.control.value)
+
+    def apply_size():
+        if dialog is not None:
+            dialog.refit()
 
     def refresh_feedback(clear_error=True):
         nonlocal error_active
@@ -960,18 +989,18 @@ def _open_case_gate_dialog(page, task, task_id, gate, on_save):
 
     controls: list[ft.Control] = [
         ft.Text(header_text, size=12, color=ft.Colors.GREY),
-        ft.Dropdown(
+        Select(
             label="判定方式",
             value=dialog_rule.value,
             options=CASE_RULE_OPTIONS,
             width=320,
-            on_select=on_dialog_rule_change,
+            on_change=on_dialog_rule_change,
         ),
         ft.Text(hint_text, size=12, color=ft.Colors.GREY),
     ]
     if available_keys:
         checks = [
-            ft.Checkbox(
+            Checkbox(
                 label=key,
                 value=key in dialog_keys,
                 data=key,
@@ -992,10 +1021,8 @@ def _open_case_gate_dialog(page, task, task_id, gate, on_save):
             )
         )
         controls.append(
-            ft.Container(
+            shad.Card(
                 content=ft.Column(checks, spacing=0),
-                border=ft.Border.all(1, ft.Colors.GREY_300),
-                border_radius=6,
                 padding=6,
             )
         )
@@ -1016,43 +1043,27 @@ def _open_case_gate_dialog(page, task, task_id, gate, on_save):
         tight=True,
     )
 
-    def apply_size(event=None):
+    def measure(window_width, window_height):
         desired_height = (
             fixed_content_height
             + case_list_height
             + (28 if error_active else 0)
         )
-        window_width = getattr(event, "width", None) or getattr(
-            page, "width", None
-        )
-        window_height = getattr(event, "height", None) or getattr(
-            page, "height", None
-        )
-        width, height = fit_dialog_size(
+        return fit_dialog_size(
             desired_width=desired_width,
             desired_height=desired_height,
             window_width=window_width,
             window_height=window_height,
         )
-        body.width = width
-        body.height = height
-
-    unbind_resize = None
 
     def close(_=None):
-        if unbind_resize is not None:
-            unbind_resize()
+        if dialog is not None:
+            dialog.release()
         page.pop_dialog()
 
-    def on_page_resize(event=None):
-        apply_size(event)
-        page.update()
-
-    unbind_resize = bind_page_resize(page, on_page_resize)
-
     def dismiss(_=None):
-        if unbind_resize is not None:
-            unbind_resize()
+        if dialog is not None:
+            dialog.release()
 
     def save_dialog(_=None):
         nonlocal error_active
@@ -1060,39 +1071,36 @@ def _open_case_gate_dialog(page, task, task_id, gate, on_save):
             error_active = True
             error_text.value = "请至少选择一条判定用例。"
             error_text.visible = True
-            apply_size()
+            if dialog is not None:
+                dialog.refit()
             page.update()
             return
         keys = [k for k in available_keys if k in dialog_keys]
         on_save(CaseGate(case_keys=keys, rule=dialog_rule))
         close()
 
-    apply_size()
-    page.show_dialog(
-        ft.AlertDialog(
-            modal=True,
-            title=ft.Text(
-                "指定用例判定配置",
-                size=18,
-                weight=ft.FontWeight.BOLD,
+    dialog = AdaptiveDialog(
+        modal=True,
+        variant=shad.DialogVariant.ALERT,
+        title=ft.Text(
+            "指定用例判定配置",
+            size=18,
+            weight=ft.FontWeight.BOLD,
+        ),
+        content=body,
+        actions=[
+            btn(
+                "保存",
+                save_dialog,
+                primary=True,
+                disabled=not available_keys,
             ),
-            content=body,
-            inset_padding=16,
-            content_padding=20,
-            title_padding=20,
-            actions_padding=16,
-            actions=[
-                btn(
-                    "保存",
-                    save_dialog,
-                    primary=True,
-                    disabled=not available_keys,
-                ),
-                btn("取消", close),
-            ],
-            on_dismiss=dismiss,
-        )
+            btn("取消", close),
+        ],
+        on_dismiss=dismiss,
     )
+    dialog.fit_content(page, measure)
+    page.show_dialog(dialog)
 
 
 @ft.component
@@ -1101,6 +1109,8 @@ def PlanView():
     draft, set_draft = ft.use_state(None)
     draft_index, set_draft_index = ft.use_state(None)
     show_errors, set_show_errors = ft.use_state(False)
+    override_open, set_override_open = ft.use_state([])
+    mode_menu_open, set_mode_menu_open = ft.use_state(False)
 
     tasks = task_store.get_tasks()
     tasks_by_id = {t.id: t for t in tasks}
@@ -1111,12 +1121,16 @@ def PlanView():
     def start_create(e):
         set_draft_index(None)
         set_show_errors(False)
+        set_override_open([])
+        set_mode_menu_open(False)
         set_draft(TestPlan())
 
     def start_edit(index):
         plan = plans[index]
         set_draft_index(index)
         set_show_errors(False)
+        set_override_open([])
+        set_mode_menu_open(False)
         plan = replace(
             plan,
             task_failure=plan.normalized_task_failure(),
@@ -1425,6 +1439,7 @@ def PlanView():
                 notify_modes=[item for item in order if item in modes],
             )
         )
+        set_mode_menu_open(False)
 
     def open_notification_templates(e):
         dialog_modes = set(draft.notify_modes)
@@ -1442,19 +1457,19 @@ def PlanView():
                     size=12,
                     color=ft.Colors.GREY,
                 ),
-                ft.Checkbox(
+                Checkbox(
                     label="测试开始前发送通知",
                     value=NotificationMode.PLAN_START in dialog_modes,
                     data=NotificationMode.PLAN_START.value,
                     on_change=on_dialog_mode_toggle,
                 ),
-                ft.Checkbox(
+                Checkbox(
                     label="每个测试任务结束后发送通知",
                     value=NotificationMode.TASK_END in dialog_modes,
                     data=NotificationMode.TASK_END.value,
                     on_change=on_dialog_mode_toggle,
                 ),
-                ft.Checkbox(
+                Checkbox(
                     label="测试计划结束后发送汇总通知",
                     value=NotificationMode.PLAN_END in dialog_modes,
                     data=NotificationMode.PLAN_END.value,
@@ -1464,82 +1479,67 @@ def PlanView():
 
             if NotificationMode.PLAN_START in dialog_modes:
                 controls.append(
-                    ft.Container(
-                        content=ft.Column(
-                            [
-                                ft.Text("测试开始通知模板", size=14, weight=ft.FontWeight.BOLD),
-                                ft.TextField(
-                                    value=dialog_start_template,
-                                    multiline=True,
-                                    min_lines=7,
-                                    max_lines=12,
-                                    on_change=lambda event: set_dialog_start_template(
-                                        event.control.value or ""
-                                    ),
-                                    expand=True,
-                                ),
-                            ],
-                            spacing=6,
+                    shad.Card(
+                        title="测试开始通知模板",
+                        content=Textarea(
+                            value=dialog_start_template,
+                            min_height=160,
+                            max_height=260,
+                            resizable=False,
+                            on_change=lambda event: set_dialog_start_template(
+                                event.control.value or ""
+                            ),
                         ),
-                        expand=True,
+                        padding=12,
                     )
                 )
             if NotificationMode.TASK_END in dialog_modes:
                 controls.append(
-                    ft.Container(
-                        content=ft.Column(
-                            [
-                                ft.Text("逐任务通知模板", size=14, weight=ft.FontWeight.BOLD),
-                                ft.TextField(
-                                    value=dialog_task_template,
-                                    multiline=True,
-                                    min_lines=7,
-                                    max_lines=12,
-                                    on_change=lambda event: set_dialog_task_template(
-                                        event.control.value or ""
-                                    ),
-                                    expand=True,
-                                ),
-                            ],
-                            spacing=6,
+                    shad.Card(
+                        title="逐任务通知模板",
+                        content=Textarea(
+                            value=dialog_task_template,
+                            min_height=160,
+                            max_height=260,
+                            resizable=False,
+                            on_change=lambda event: set_dialog_task_template(
+                                event.control.value or ""
+                            ),
                         ),
-                        expand=True,
+                        padding=12,
                     )
                 )
             if NotificationMode.PLAN_END in dialog_modes:
                 controls.append(
-                    ft.Container(
-                        content=ft.Column(
-                            [
-                                ft.Text("计划汇总通知模板", size=14, weight=ft.FontWeight.BOLD),
-                                ft.TextField(
-                                    value=dialog_plan_template,
-                                    multiline=True,
-                                    min_lines=7,
-                                    max_lines=12,
-                                    on_change=lambda event: set_dialog_plan_template(
-                                        event.control.value or ""
-                                    ),
-                                    expand=True,
-                                ),
-                            ],
-                            spacing=6,
+                    shad.Card(
+                        title="计划汇总通知模板",
+                        content=Textarea(
+                            value=dialog_plan_template,
+                            min_height=160,
+                            max_height=260,
+                            resizable=False,
+                            on_change=lambda event: set_dialog_plan_template(
+                                event.control.value or ""
+                            ),
                         ),
-                        expand=True,
+                        padding=12,
                     )
                 )
 
             ft.context.page.show_dialog(
-                ft.AlertDialog(
+                shad.Dialog(
                     modal=True,
                     title=ft.Row(
                         [
                             ft.Text("通知模板配置", size=18, weight=ft.FontWeight.BOLD),
-                            ft.IconButton(
-                                icon=ft.Icons.HELP_OUTLINE,
-                                icon_size=18,
-                                tooltip="查看模板变量与用法",
-                                on_click=lambda event: show_template_help(),
+                            shad.Tooltip(
+                                message="查看模板变量与用法",
+                                content=shad.IconButton(
+                                    icon=shad.LucideIcons.CIRCLE_HELP,
+                                    variant=shad.ButtonVariant.GHOST,
+                                    icon_size=18,
+                                    on_click=lambda event: show_template_help(),
+                                ),
                             ),
                         ],
                         spacing=6,
@@ -1582,7 +1582,7 @@ def PlanView():
 
         def show_template_help(_=None):
             ft.context.page.show_dialog(
-                ft.AlertDialog(
+                shad.Dialog(
                     modal=True,
                     title=ft.Text("通知模板变量与用法"),
                     content=ft.Column(
@@ -1626,7 +1626,7 @@ def PlanView():
             ft.context.page.pop_dialog()
 
         ft.context.page.show_dialog(
-            ft.AlertDialog(
+            shad.Dialog(
                 modal=True,
                 title=ft.Text("通知模板变量与用法"),
                 content=ft.Column(
@@ -1650,10 +1650,10 @@ def PlanView():
             effective = python_runtime.pytest_python()
         except RuntimeError as ex:
             effective = f"未解析（{ex}）"
-        path_field = ft.TextField(
+        path_field = Input(
             label="Python 解释器路径（python.exe，需已安装 pytest）",
             value=python_runtime.get_configured(),
-            hint_text="留空则自动使用当前解释器或 PATH 中的 python",
+            placeholder="留空则自动使用当前解释器或 PATH 中的 python",
             width=520,
         )
 
@@ -1669,7 +1669,7 @@ def PlanView():
             close()
 
         ft.context.page.show_dialog(
-            ft.AlertDialog(
+            shad.Dialog(
                 modal=True,
                 title=ft.Text("Python 环境"),
                 content=ft.Column(
@@ -1722,6 +1722,10 @@ def PlanView():
                 channels,
                 show_errors,
                 cb,
+                override_open=override_open,
+                on_override_open_change=set_override_open,
+                mode_menu_open=mode_menu_open,
+                on_mode_menu_open_change=set_mode_menu_open,
             )
         )
     elif not plans:

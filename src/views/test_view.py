@@ -2,6 +2,7 @@
 情况和执行过程日志（实时刷新）。"""
 
 import flet as ft
+import flet_shadcn_ui as shad
 
 from models import RunStatus
 from services import run_control, run_store
@@ -17,23 +18,31 @@ _STATUS_LABELS = {
     RunStatus.SKIPPED: "跳过",
 }
 
-_STATUS_COLORS = {
-    RunStatus.PASSED: ft.Colors.GREEN,
-    RunStatus.FAILED: ft.Colors.RED,
-    RunStatus.RUNNING: ft.Colors.BLUE,
-    RunStatus.STOPPED: ft.Colors.ORANGE,
-    RunStatus.SKIPPED: ft.Colors.GREY,
-    RunStatus.PENDING: ft.Colors.GREY,
-}
 
-
-def _status_text(status: RunStatus) -> ft.Text:
-    return ft.Text(
-        _STATUS_LABELS.get(status, status.value),
-        size=13,
-        color=_STATUS_COLORS.get(status, ft.Colors.GREY),
-        weight=ft.FontWeight.BOLD,
-    )
+def _status_text(status: RunStatus) -> ft.Control:
+    """任务状态徽标：使用 Shadcn Badge 的语义变体/配色。"""
+    label = _STATUS_LABELS.get(status, status.value)
+    if status == RunStatus.FAILED:
+        return shad.Badge(label, variant=shad.BadgeVariant.DESTRUCTIVE)
+    if status == RunStatus.PASSED:
+        return shad.Badge(
+            label,
+            bgcolor=ft.Colors.with_opacity(0.12, ft.Colors.GREEN),
+            color=ft.Colors.GREEN,
+        )
+    if status == RunStatus.RUNNING:
+        return shad.Badge(
+            label,
+            bgcolor=ft.Colors.with_opacity(0.12, ft.Colors.BLUE),
+            color=ft.Colors.BLUE,
+        )
+    if status == RunStatus.STOPPED:
+        return shad.Badge(
+            label,
+            variant=shad.BadgeVariant.OUTLINE,
+            color=ft.Colors.ORANGE,
+        )
+    return shad.Badge(label, variant=shad.BadgeVariant.SECONDARY)
 
 
 def _paths_cell(row) -> ft.Control:
@@ -163,7 +172,7 @@ def TestView():
                 *log_lines[-max_lines:],
             ]
         content.append(
-            ft.Container(
+            shad.Card(
                 content=ft.Column(
                     [
                         ft.Text(
@@ -177,8 +186,6 @@ def TestView():
                     auto_scroll=True,
                 ),
                 height=320,
-                border=ft.Border.all(1, ft.Colors.GREY_300),
-                border_radius=8,
                 padding=10,
             )
         )

@@ -17,7 +17,16 @@ from services.case_tree import (
     shift_script_keys as _shift_script_keys,
 )
 from views.data_table import DataTable, TableColumn, TableRow
-from views.ui_kit import confirm_dialog, empty_hint, page_title, show_message
+from views.ui_kit import (
+    AccordionItem,
+    Button,
+    Input,
+    btn,
+    confirm_dialog,
+    empty_hint,
+    page_title,
+    show_message,
+)
 
 logger = app_log.get_logger(__name__)
 
@@ -100,7 +109,7 @@ def _script_item(
     title = f"{script.name or '未命名脚本'}（{_count_cases(script.cases)} 条用例）"
     if not expanded:
         # 折叠状态的脚本不构建内部编辑区与用例表，展开时再按需构建
-        return shad.AccordionItem(
+        return AccordionItem(
             value=f"script-{index}",
             title=title,
             content=ft.Container(),
@@ -126,7 +135,7 @@ def _script_item(
             title="删除脚本",
         )
 
-    return shad.AccordionItem(
+    return AccordionItem(
         value=f"script-{index}",
         title=title,
         content=ft.Column(
@@ -134,35 +143,18 @@ def _script_item(
                 ft.Row(
                     [
                         ft.Text(str(script.path), size=12, color=ft.Colors.GREY, expand=True),
-                        ft.Container(
-                            content=ft.Row(
-                                [
-                                    ft.Icon(
-                                        ft.Icons.DELETE_OUTLINE,
-                                        size=18,
-                                        color=ft.Colors.RED,
-                                    ),
-                                    ft.Text("删除", color=ft.Colors.RED),
-                                ],
-                                spacing=4,
-                                tight=True,
-                            ),
-                            padding=8,
-                            border_radius=8,
-                            ink=True,
-                            on_click=on_delete_click,
-                        ),
+                        btn("删除", on_delete_click, color=ft.Colors.RED),
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                ft.TextField(
+                Input(
                     label="名字",
                     value=script.name,
                     data="name",
                     on_submit=commit,
                     on_blur=commit,
                 ),
-                ft.TextField(
+                Input(
                     label="描述",
                     value=script.description,
                     data="description",
@@ -273,20 +265,11 @@ def ScriptView():
         )
 
     def type_option(script_type, label, icon):
-        controls = []
-        if icon is not None:
-            controls.append(ft.Icon(icon, size=18))
-        controls.append(ft.Text(label))
-        return ft.Container(
-            content=ft.Row(
-                controls,
-                spacing=10,
-                tight=True,
-            ),
+        return Button(
+            label,
+            leading=icon,
+            variant=shad.ButtonVariant.GHOST,
             data=script_type,
-            padding=10,
-            border_radius=8,
-            ink=True,
             on_click=on_type_click,
         )
 
@@ -295,7 +278,7 @@ def ScriptView():
     ]
     if not scripts:
         content.append(
-            empty_hint("点击右下角 + 号，导入测试用例")
+            empty_hint("点击右下角“导入脚本”，导入测试用例")
         )
     else:
         expanded_set = set(expanded)
@@ -331,7 +314,7 @@ def ScriptView():
             ft.Container(
                 content=ft.Column(
                     controls=[
-                        ft.Container(
+                        shad.Card(
                             content=ft.Column(
                                 [
                                     type_option(
@@ -345,16 +328,10 @@ def ScriptView():
                             visible=menu_open,
                             padding=6,
                             border_radius=12,
-                            bgcolor=ft.Colors.WHITE,
-                            border=ft.Border.all(1, ft.Colors.GREY_300),
-                            shadow=ft.BoxShadow(
-                                blur_radius=12,
-                                color=ft.Colors.with_opacity(0.25, ft.Colors.BLACK),
-                            ),
                         ),
-                        ft.FloatingActionButton(
-                            icon=ft.Icons.ADD,
-                            tooltip="新建脚本",
+                        Button(
+                            "导入脚本",
+                            leading=shad.LucideIcons.PLUS,
                             on_click=on_fab_click,
                         ),
                     ],
@@ -374,7 +351,7 @@ def ScriptView():
                 alignment=ft.Alignment.CENTER,
                 content=ft.Column(
                     [
-                        ft.ProgressRing(width=48, height=48, color=ft.Colors.WHITE),
+                        shad.Progress(value=None, width=220, color=ft.Colors.WHITE),
                         ft.Text(
                             busy_msg or "处理中…",
                             color=ft.Colors.WHITE,

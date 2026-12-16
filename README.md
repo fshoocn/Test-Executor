@@ -1,6 +1,6 @@
 # 测试执行器（Test Executor）
 
-冒烟测试执行器：管理测试脚本（pytest / CANoe 工程）、编排测试计划、执行并收集结果、发送飞书通知。
+测试执行器：管理测试脚本（pytest / CANoe 工程）、编排测试计划、执行并收集结果、发送飞书通知。
 
 ## 运行应用
 
@@ -31,13 +31,15 @@ flet pack src/main.py --name TestExecutor --product-name "Test Executor" --uac-a
   --hidden-import py_canoe --hidden-import win32com --hidden-import win32com.client --hidden-import win32com.client.dynamic `
   --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32crypt --hidden-import win32api `
   --hidden-import win32process --hidden-import win32event --hidden-import winerror --hidden-import win32timezone `
-  --pyinstaller-build-args=--paths=src/_vendor --pyinstaller-build-args=--clean
+  --pyinstaller-build-args=--paths=src/_vendor --pyinstaller-build-args=--clean `
+  --pyinstaller-build-args=--collect-data=flet_shadcn_ui
 ```
 
 打包为**单个完整 exe**：`dist\TestExecutor.exe`（自包含，台架无需安装 Python 或 uv），拷贝这一个文件即可部署。
 
 - **`--uac-admin`** 内嵌 UAC 清单：exe 带盾牌图标，Windows 在**进程创建前**就请求管理员权限——之后所有 python 测试脚本自动以管理员身份执行，无人值守测试全程不再弹出任何授权框。
 - hidden-import 用于收集内置的 py-canoe（`src/_vendor`，经 `--paths` 指定）以及运行时懒加载的 pywin32 模块（CANoe COM、DPAPI、进程探测等）。
+- `--collect-data=flet_shadcn_ui` 用于收集该包内的 `lucide_icons.json` 图标数据；漏掉它时单文件 exe 在其它机器启动会报 `FileNotFoundError: ... flet_shadcn_ui\lucide_icons.json`。
 - 单文件模式运行时自动解包到系统临时目录（首次启动略慢），**不产生 `_internal` 等目录**。
 - 运行数据（`data\`——日志、运行记录、设置、加密后的 webhook 配置）生成在 **exe 同目录**下，跨运行持久保留。
 

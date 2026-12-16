@@ -1,10 +1,17 @@
-"""DataTable 组件纯逻辑测试：树形摊平、手风琴展开、排序、选中收集、懒加载。"""
+"""DataTable 组件测试：纯逻辑、Shadcn Table 映射与分批渲染。"""
 
 import flet as ft
+import flet_shadcn_ui as shad
+from flet.components.component import Renderer
+from flet_shadcn_ui import Table as ShadTable
+from flet_shadcn_ui import TableColumn as ShadTableColumn
 
 from views.data_table import (
+    DataTable,
+    TableColumn,
     TableRow,
-    _body_control,
+    _shad_columns,
+    _shad_rows,
     collect_keys,
     flatten_rows,
     group_keys,
@@ -118,19 +125,68 @@ def test_paginate_rows_limits_rendered_rows_and_reports_remaining():
     assert remaining == 0
 
 
-def test_body_control_uses_lazy_listview_when_height_fixed():
-    """固定高度表体使用 ListView 按需构建可见行；无高度时仍用 Column 随页面滚动。"""
-    rows = [ft.Text("a"), ft.Text("b")]
+def test_shad_columns_map_fill_alignment_and_selection_header():
+    """列定义映射到 Shadcn TableColumn：多选列在前，fill/对齐保持不变。"""
+    columns = _shad_columns(
+        [TableColumn("名称", "name", width=200, fill=True, align="center")],
+        selectable=True,
+        all_checked=True,
+        some_checked=False,
+        current_sort=("name", "asc"),
+        on_sort_click=lambda prop: None,
+        on_header_check=lambda e: None,
+    )
 
-    body = _body_control(rows, 320, 42)
-    assert isinstance(body, ft.ListView)
-    assert body.build_controls_on_demand is True
-    assert body.item_extent == 42
-    assert body.expand is True
-    assert body.controls == rows
+    assert len(columns) == 2
+    assert isinstance(columns[0], ShadTableColumn)
+    assert columns[0].width == 56
+    assert isinstance(columns[0].header, ft.Container)
+    assert columns[1].width == 200
+    assert columns[1].fill is True
+    assert columns[1].alignment == ft.Alignment.CENTER
 
-    column = _body_control(rows, None, 42)
-    assert isinstance(column, ft.Column)
+
+def test_shad_rows_add_checkbox_and_tree_cell():
+    """勾选列用 Shadcn Checkbox；树形列保留缩进/展开箭头控件。"""
+    rows = flatten_rows(_tree(), {"A"})
+    result = _shad_rows(
+        rows,
+        [TableColumn("名称", "name", tree=True)],
+        selectable=True,
+        selected={"A"},
+        on_toggle=lambda key: None,
+        on_check=lambda key, value: None,
+    )
+
+    assert len(result) == 4
+    checkbox = result[0].cells[0].content
+    assert isinstance(checkbox, shad.Checkbox)
+    assert checkbox.value is True
+    assert checkbox.data == "A"
+    assert isinstance(result[0].cells[1].content, ft.Row)
+
+
+def test_datatable_renders_shad_table_with_pinned_header():
+    """DataTable 直接使用 Shadcn Table：固定高度时固定表头。"""
+
+    @ft.component
+    def _wrap():
+        return DataTable(
+            columns=[TableColumn("名称", "name", width=200)],
+            rows=[TableRow(key="row-1", values={"name": "x"})],
+            height=200,
+        )
+
+    rendered = Renderer().render(_wrap)
+    rendered._before_update_safe()
+    data_table = rendered._b
+    data_table._before_update_safe()
+    table = data_table._b.content
+    assert isinstance(table, ShadTable)
+    assert table.height == 200
+    assert table.pinned_row_count == 1
+    assert len(table.rows) == 1
+    assert len(table.columns) == 1
 
 
 def test_sort_rows_handles_strings_and_none():

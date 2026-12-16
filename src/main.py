@@ -1,21 +1,24 @@
 import flet as ft
+import flet_shadcn_ui as shad
 
 from services import app_log, single_instance
 from views import NotifyView, PlanView, ScriptView, TaskView, TestView
+from views.ui_kit import APP_FONT_FAMILY, Button, font_text
 
 # (route path, nav label, icon) — index 0 is the index route "/"
 NAV_ITEMS = [
-    ("/", "测试", ft.Icons.BUG_REPORT_OUTLINED),
-    ("/plan", "计划", ft.Icons.CALENDAR_MONTH_OUTLINED),
-    ("/task", "任务", ft.Icons.CHECKLIST),
-    ("/script", "脚本", ft.Icons.CODE),
-    ("/notify", "通知", ft.Icons.NOTIFICATIONS_OUTLINED),
+    ("/", "测试", shad.LucideIcons.BUG_PLAY),
+    ("/plan", "计划", shad.LucideIcons.CALENDAR_DAYS),
+    ("/task", "任务", shad.LucideIcons.LIST_CHECKS),
+    ("/script", "脚本", shad.LucideIcons.FILE_CODE_2),
+    ("/notify", "通知", shad.LucideIcons.BELL),
 ]
 
 
 @ft.component
 def RootLayout():
     outlet = ft.use_route_outlet()
+    collapsed, set_collapsed = ft.use_state(False)
 
     selected = 0
     for i, (path, _, _) in enumerate(NAV_ITEMS):
@@ -23,33 +26,123 @@ def RootLayout():
             selected = i
             break
 
-    def on_nav_change(e):
-        ft.context.page.navigate(NAV_ITEMS[e.control.selected_index][0])
+    def navigate(path):
+        ft.context.page.navigate(path)
+
+    def toggle_sidebar(_=None):
+        set_collapsed(lambda prev: not prev)
+
+    sidebar_width = 56 if collapsed else 150
+    inner_width = sidebar_width - 16
+
+    nav_buttons = []
+    for index, (path, label, icon) in enumerate(NAV_ITEMS):
+        variant = (
+            shad.ButtonVariant.SECONDARY
+            if index == selected
+            else shad.ButtonVariant.GHOST
+        )
+        if collapsed:
+            nav_buttons.append(
+                shad.IconButton(
+                    icon=icon,
+                    variant=variant,
+                    width=inner_width,
+                    height=40,
+                    tooltip=label,
+                    on_click=lambda e, path=path: navigate(path),
+                )
+            )
+        else:
+            nav_buttons.append(
+                Button(
+                    content=font_text(
+                        label,
+                        size=14,
+                        weight=ft.FontWeight.W_400,
+                        color=ft.Colors.ON_SURFACE,
+                    ),
+                    leading=icon,
+                    width=inner_width,
+                    variant=variant,
+                    on_click=lambda e, path=path: navigate(path),
+                )
+            )
+
+    if collapsed:
+        header = shad.IconButton(
+            icon=shad.LucideIcons.PANEL_LEFT_OPEN,
+            variant=shad.ButtonVariant.GHOST,
+            icon_size=18,
+            width=inner_width,
+            height=40,
+            tooltip="展开导航",
+            on_click=toggle_sidebar,
+        )
+    else:
+        header = ft.Stack(
+            width=inner_width,
+            height=40,
+            controls=[
+                ft.Container(
+                    content=font_text(
+                        "测试执行器",
+                        size=15,
+                        weight=ft.FontWeight.BOLD,
+                        text_align=ft.TextAlign.CENTER,
+                        no_wrap=True,
+                    ),
+                    alignment=ft.Alignment.CENTER,
+                    width=inner_width,
+                    height=40,
+                ),
+                ft.Container(
+                    content=shad.IconButton(
+                        icon=shad.LucideIcons.PANEL_LEFT_CLOSE,
+                        variant=shad.ButtonVariant.GHOST,
+                        icon_size=16,
+                        width=26,
+                        height=26,
+                        tooltip="折叠导航",
+                        on_click=toggle_sidebar,
+                    ),
+                    alignment=ft.Alignment.CENTER_RIGHT,
+                    width=inner_width,
+                    height=40,
+                ),
+            ],
+        )
 
     return ft.View(
         route="/",  # fixed key — no transition animation between top-level pages
         can_pop=False,
         controls=[
-            ft.Row(
-                [
-                    ft.NavigationRail(
-                        selected_index=selected,
-                        label_type=ft.NavigationRailLabelType.ALL,
-                        min_width=30,
-                        max_width=50,
-                        destinations=[
-                            ft.NavigationRailDestination(
-                                icon=icon,
-                                selected_icon=icon,
-                                label=label,
-                            )
-                            for _, label, icon in NAV_ITEMS
-                        ],
-                        on_change=on_nav_change,
-                    ),
-                    ft.VerticalDivider(width=1),
-                    ft.Container(content=outlet, expand=True, padding=20),
-                ],
+            shad.Theme(
+                content=ft.Row(
+                    [
+                        ft.Container(
+                            width=sidebar_width,
+                            padding=ft.Padding.symmetric(
+                                horizontal=8, vertical=12
+                            ),
+                            content=ft.Column(
+                                [
+                                    header,
+                                    shad.Separator(
+                                        margin=ft.Margin.symmetric(vertical=6)
+                                    ),
+                                    *nav_buttons,
+                                ],
+                                spacing=4,
+                                tight=True,
+                            ),
+                        ),
+                        shad.Separator(vertical=True, margin=0),
+                        ft.Container(content=outlet, expand=True, padding=20),
+                    ],
+                    expand=True,
+                    vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
                 expand=True,
             ),
         ],
@@ -78,7 +171,9 @@ def App():
 
 def main(page: ft.Page):
     app_log.setup()
-    page.title = "冒烟测试"
+    page.title = "测试执行器"
+    page.theme = ft.Theme(font_family=APP_FONT_FAMILY)
+    page.dark_theme = ft.Theme(font_family=APP_FONT_FAMILY)
     # 管理员权限由打包清单（flet pack --uac-admin）保证：双击启动即弹 UAC，
     # 授权后进程以管理员身份运行，python 测试脚本全程继承，不再弹任何授权框。
     try:
@@ -95,10 +190,17 @@ def main(page: ft.Page):
 
 def _show_startup_error(page: ft.Page, message: str, title: str = "无法启动") -> None:
     page.show_dialog(
-        ft.AlertDialog(
+        shad.Dialog(
             modal=True,
+            variant=shad.DialogVariant.ALERT,
             title=ft.Text(title),
             content=ft.Text(message, selectable=True),
+            actions=[
+                Button(
+                    "知道了",
+                    on_click=lambda e: page.pop_dialog(),
+                )
+            ],
         )
     )
 

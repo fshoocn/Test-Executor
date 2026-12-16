@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import flet as ft
+import flet_shadcn_ui as shad
 
 from models import ParamKind, ParamSource, Task, TaskParam
 from services import app_log, pytest_options, script_store, task_store
@@ -20,6 +21,9 @@ from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     PARAM_KIND_OPTIONS,
     SOURCE_OPTIONS,
+    Checkbox,
+    Input,
+    Select,
     btn,
     confirm_dialog,
     empty_hint,
@@ -73,34 +77,34 @@ def _param_row(i, p: TaskParam, cb):
     is_option = p.source == ParamSource.OPTION
     is_flag = is_option and p.kind == ParamKind.FLAG
     controls: list[ft.Control] = [
-        ft.Dropdown(
+        Select(
             label="来源",
             value=p.source.value,
             options=SOURCE_OPTIONS,
             width=140,
-            on_select=lambda e, i=i: cb["param_source"](i, e),
+            on_change=lambda e, i=i: cb["param_source"](i, e),
         ),
-        ft.TextField(
+        Input(
             label="名称",
             value=p.name,
             expand=True,
-            hint_text="--option-name" if is_option else "ENV_NAME",
+            placeholder="--option-name" if is_option else "ENV_NAME",
             on_change=lambda e, i=i: cb["param_change"](i, "name", e),
         ),
     ]
     if is_option:
         controls.append(
-            ft.Dropdown(
+            Select(
                 label="形式",
                 value=p.kind.value,
                 options=PARAM_KIND_OPTIONS,
                 width=110,
-                on_select=lambda e, i=i: cb["param_kind"](i, e),
+                on_change=lambda e, i=i: cb["param_kind"](i, e),
             )
         )
     if is_flag:
         controls.append(
-            ft.Checkbox(
+            Checkbox(
                 label="默认勾选",
                 value=p.value.strip().lower() == "true",
                 on_change=lambda e, i=i: cb["param_flag"](i, e),
@@ -108,30 +112,30 @@ def _param_row(i, p: TaskParam, cb):
         )
     elif p.choices:
         controls.append(
-            ft.Dropdown(
+            Select(
                 label="默认值",
                 value=p.value if p.value in p.choices else None,
-                options=[ft.dropdown.Option(key=c, text=c) for c in p.choices],
+                options=[shad.SelectOption(value=c, text=c) for c in p.choices],
                 expand=True,
-                on_select=lambda e, i=i: cb["param_change_dropdown"](i, e),
+                on_change=lambda e, i=i: cb["param_change_dropdown"](i, e),
             )
         )
     else:
         controls.append(
-            ft.TextField(
+            Input(
                 label="默认值",
                 value=p.value,
                 expand=True,
-                hint_text="计划中可覆盖；支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S",
+                placeholder="计划中可覆盖；支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S",
                 on_change=lambda e, i=i: cb["param_change"](i, "value", e),
             )
         )
     controls.append(
-        ft.Container(
-            content=ft.Icon(ft.Icons.DELETE_OUTLINE, size=18, color=ft.Colors.RED),
-            padding=6,
-            border_radius=6,
-            ink=True,
+        shad.IconButton(
+            icon=shad.LucideIcons.TRASH_2,
+            variant=shad.ButtonVariant.GHOST,
+            color=ft.Colors.RED,
+            tooltip="删除参数",
             on_click=lambda e, i=i: cb["param_remove"](i),
         )
     )
@@ -154,8 +158,8 @@ def _option_add_row(draft, discovered, discovering, cb, error=""):
 
     def _items(options):
         return [
-            ft.dropdown.Option(
-                key=o.name,
+            shad.SelectOption(
+                value=o.name,
                 text=f"{o.name}  {o.help}".strip()[:80],
             )
             for o in options
@@ -172,20 +176,20 @@ def _option_add_row(draft, discovered, discovering, cb, error=""):
         custom_hint = "来自脚本 conftest 的 pytest_addoption 声明"
     row = ft.Row(
         [
-            ft.Dropdown(
+            Select(
                 label="脚本自定义选项",
                 options=_items(custom),
-                hint_text=custom_hint,
+                placeholder=custom_hint,
                 disabled=discovering or bool(error) or not custom,
                 expand=True,
-                on_select=cb["option_add"],
+                on_change=cb["option_add"],
             ),
-            ft.Dropdown(
+            Select(
                 label="pytest 内置选项",
                 options=_items(builtin),
-                hint_text="pytest 原生/常用内置选项",
+                placeholder="pytest 原生/常用内置选项",
                 expand=True,
-                on_select=cb["option_add"],
+                on_change=cb["option_add"],
             ),
         ],
         spacing=10,
@@ -196,11 +200,11 @@ def _option_add_row(draft, discovered, discovering, cb, error=""):
     return ft.Column(
         [
             row,
-            ft.Text(
-                f"⚠ {error}",
-                size=12,
-                color=ft.Colors.RED,
-                selectable=True,
+            shad.Alert(
+                variant=shad.AlertVariant.DESTRUCTIVE,
+                title="脚本自定义选项解析失败",
+                description=error,
+                icon=shad.LucideIcons.CIRCLE_ALERT,
             ),
         ],
         spacing=4,
@@ -241,7 +245,7 @@ def _task_form(
             height=320,
         )
     else:
-        case_box = ft.Container(
+        case_box = shad.Card(
             content=ft.Column(
                 [
                     ft.Text(
@@ -253,8 +257,6 @@ def _task_form(
             ),
             expand=True,
             height=320,
-            border=ft.Border.all(1, ft.Colors.GREY_300),
-            border_radius=8,
             padding=10,
         )
 
@@ -263,78 +265,79 @@ def _task_form(
             ft.Text(title, size=20, weight=ft.FontWeight.BOLD),
             ft.Row(
                 [
-                    ft.TextField(
+                    Input(
                         label="任务名（必填）",
                         value=draft.name,
                         expand=True,
-                        error=required_error(draft.name, show_errors),
+                        error_text=required_error(draft.name, show_errors),
                         on_change=lambda e: cb["field"]("name", e),
                     ),
-                    ft.TextField(
+                    Input(
                         label="描述",
                         value=draft.description,
                         expand=True,
                         on_change=lambda e: cb["field"]("description", e),
                     ),
-                    ft.TextField(
+                    Input(
                         label="执行超时（秒）",
                         value=timeout_text,
                         width=180,
-                        hint_text="留空=不限制，可填秒数限时",
+                        placeholder="留空=不限制，可填秒数限时",
                         on_change=lambda e: cb["timeout_change"](e),
                     ),
                 ],
                 spacing=12,
             ),
-            ft.Dropdown(
+            Select(
                 label="脚本（必填，选择 1 个已有脚本）",
                 value=str(script_index) if script_index is not None else None,
                 options=[
-                    ft.dropdown.Option(key=str(i), text=f"{s.name}（{s.path}）")
+                    shad.SelectOption(value=str(i), text=f"{s.name}（{s.path}）")
                     for i, s in enumerate(scripts)
                 ],
-                hint_text="暂无脚本，请先在脚本页导入",
+                placeholder="暂无脚本，请先在脚本页导入",
                 error_text="请选择脚本" if show_errors and script_index is None else None,
                 expand=True,
-                on_select=cb["script"],
+                on_change=cb["script"],
             ),
             section_title("筛选用例"),
             ft.Row(
                 [
-                    ft.TextField(
+                    Input(
                         label="用例筛选（name:/set:/desc:/tag: 前缀、* ? 通配符、空格组合）",
                         value=filters["case"],
                         expand=True,
                         on_change=cb["case_search"],
                     ),
-                    ft.Dropdown(
+                    Select(
                         label="标签",
                         value=filters["tag"] or "__all__",
                         options=[
-                            ft.dropdown.Option(key="__all__", text="全部标签"),
-                            *[ft.dropdown.Option(key=t, text=t) for t in all_tags],
+                            shad.SelectOption(value="__all__", text="全部标签"),
+                            *[shad.SelectOption(value=t, text=t) for t in all_tags],
                         ],
                         width=160,
-                        on_select=cb["tag_filter"],
+                        on_change=cb["tag_filter"],
                     ),
                     btn("全选筛选结果", lambda e: cb["batch"](True)),
                     btn("清除筛选结果", lambda e: cb["batch"](False)),
                 ],
                 spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.END,
             ),
             ft.Row(
                 [
-                    ft.Dropdown(
+                    Select(
                         label="测试集合",
                         value=filters["set"] or "__all__",
                         options=[
-                            ft.dropdown.Option(key="__all__", text="全部集合"),
-                            *[ft.dropdown.Option(key=s, text=s) for s in all_sets],
+                            shad.SelectOption(value="__all__", text="全部集合"),
+                            *[shad.SelectOption(value=s, text=s) for s in all_sets],
                         ],
                         expand=True,
-                        on_select=cb["set_filter"],
+                        on_change=cb["set_filter"],
                     ),
-                    ft.TextField(
+                    Input(
                         label="测试描述筛选（* ? 通配符）",
                         value=filters["desc"],
                         expand=True,
@@ -343,11 +346,14 @@ def _task_form(
                 ],
                 spacing=10,
             ),
-            ft.Text(
-                f"已选 {len(draft.case_keys)} / {len(all_case_keys)} 条用例",
-                size=13,
-                weight=ft.FontWeight.W_500,
-                color=ft.Colors.GREY,
+            ft.Row(
+                [
+                    shad.Badge(
+                        f"已选 {len(draft.case_keys)} / {len(all_case_keys)} 条用例",
+                        variant=shad.BadgeVariant.SECONDARY,
+                    )
+                ],
+                tight=True,
             ),
             case_box,
             section_title("执行参数（默认值；测试计划中可覆盖）"),
@@ -745,7 +751,7 @@ def TaskView():
     if draft is None:
         content.insert(
             1,
-            ft.TextField(
+            Input(
                 label="搜索任务（名称/描述/脚本）",
                 value=query,
                 expand=True,

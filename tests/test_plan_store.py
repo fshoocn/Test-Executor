@@ -19,8 +19,8 @@ from services.json_store import JsonListStore
 
 def _sample_plan() -> TestPlan:
     return TestPlan(
-        name="冒烟计划",
-        description="一轮冒烟测试",
+        name="测试计划",
+        description="这是一个测试计划",
         task_ids=["task-login", "task-pay"],
         notify_channel_ids=["channel-feishu"],
         params=[
@@ -290,7 +290,7 @@ def test_notify_mode_options_use_normal_text_weight():
     """通知模式下拉选项包含三种组合时机且文本不包含旧双模式文案。"""
     from views.plan_view import NOTIFY_MODE_OPTIONS
 
-    assert [option.key for option in NOTIFY_MODE_OPTIONS] == [
+    assert [option.value for option in NOTIFY_MODE_OPTIONS] == [
         "plan_start",
         "task_end",
         "plan_end",

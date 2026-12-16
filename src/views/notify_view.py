@@ -13,9 +13,15 @@ import flet_shadcn_ui as shad
 from models import NotificationChannel
 from services import app_log, notifiers, notify_store
 from views.ui_kit import (
+    AccordionItem,
+    Button,
+    Input,
+    Select,
+    Switch,
     btn,
     confirm_dialog,
     empty_hint,
+    font_text,
     page_title,
     required_error,
     show_message,
@@ -24,57 +30,65 @@ from views.ui_kit import (
 logger = app_log.get_logger(__name__)
 
 CHANNEL_OPTIONS = [
-    ft.dropdown.Option(key="feishu_webhook", text="飞书 Webhook 机器人"),
+    shad.SelectOption(value="feishu_webhook", text="飞书 Webhook 机器人"),
 ]
 
 def _channel_form(title, draft, show_errors, cb):
-    """新建/编辑通知渠道的连接表单。"""
-    return ft.Column(
-        [
-            ft.Text(title, size=20, weight=ft.FontWeight.BOLD),
-            ft.Row(
-                [
-                    ft.TextField(
-                        label="渠道名称（必填）",
-                        value=draft.name,
-                        expand=True,
-                        error=required_error(draft.name, show_errors),
-                        on_change=lambda e: cb["field"]("name", e),
-                    ),
-                    ft.Dropdown(
-                        label="渠道类型",
-                        value=draft.channel_type,
-                        options=CHANNEL_OPTIONS,
-                        width=220,
-                        on_select=lambda e: cb["field"]("channel_type", e),
-                    ),
-                ],
-                spacing=12,
-            ),
-            ft.TextField(
-                label="Webhook 地址（必填）",
-                value=draft.webhook_url,
-                hint_text="https://open.feishu.cn/open-apis/bot/v2/hook/...",
-                error=required_error(draft.webhook_url, show_errors),
-                on_change=lambda e: cb["field"]("webhook_url", e),
-            ),
-            ft.Row(
-                [
-                    btn("保存", cb["save"], primary=True),
-                    btn("测试发送", cb["test_send"]),
-                    btn("取消", cb["cancel"]),
-                ],
-                spacing=10,
-            ),
-        ],
-        spacing=12,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    """新建/编辑通知渠道的连接表单（Shadcn Card + Input/Select）。"""
+    return shad.Card(
+        title=font_text(
+            title,
+            size=18,
+            weight=ft.FontWeight.BOLD,
+            color=ft.Colors.ON_SURFACE,
+        ),
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        Input(
+                            label="渠道名称（必填）",
+                            value=draft.name,
+                            expand=True,
+                            error_text=required_error(draft.name, show_errors),
+                            on_change=lambda e: cb["field"]("name", e),
+                        ),
+                        Select(
+                            label="渠道类型",
+                            value=draft.channel_type,
+                            options=CHANNEL_OPTIONS,
+                            width=220,
+                            on_change=lambda e: cb["field"]("channel_type", e),
+                        ),
+                    ],
+                    spacing=12,
+                ),
+                Input(
+                    label="Webhook 地址（必填）",
+                    value=draft.webhook_url,
+                    placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/...",
+                    error_text=required_error(draft.webhook_url, show_errors),
+                    on_change=lambda e: cb["field"]("webhook_url", e),
+                ),
+            ],
+            spacing=12,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
+        footer=ft.Row(
+            [
+                btn("保存", cb["save"], primary=True),
+                btn("测试发送", cb["test_send"]),
+                btn("取消", cb["cancel"]),
+            ],
+            spacing=10,
+        ),
+        padding=16,
     )
 
 
 def _channel_item(index, channel, cb):
     """已保存渠道卡片：概要信息 + 启用开关与操作按钮。"""
-    return shad.AccordionItem(
+    return AccordionItem(
         value=f"channel-{index}",
         title=f"{channel.name or '未命名渠道'}（飞书 Webhook 机器人）",
         content=ft.Column(
@@ -87,7 +101,7 @@ def _channel_item(index, channel, cb):
                 ),
                 ft.Row(
                     [
-                        ft.Checkbox(
+                        Switch(
                             label="启用",
                             value=channel.enabled,
                             data=index,
@@ -236,7 +250,7 @@ def NotifyView():
             )
         )
     elif not channels:
-        content.append(empty_hint("暂无通知渠道，点击右下角 + 号添加。"))
+        content.append(empty_hint("暂无通知渠道，点击右下角“添加通知渠道”。"))
     else:
         content.append(
             shad.Accordion(
@@ -260,9 +274,9 @@ def NotifyView():
             ),
             # 右下角悬浮按钮：添加通知渠道
             ft.Container(
-                content=ft.FloatingActionButton(
-                    icon=ft.Icons.ADD,
-                    tooltip="添加通知渠道",
+                content=Button(
+                    "添加通知渠道",
+                    leading=shad.LucideIcons.PLUS,
                     on_click=start_create,
                 ),
                 right=20,

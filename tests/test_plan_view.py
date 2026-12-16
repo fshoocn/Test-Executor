@@ -20,6 +20,10 @@ def _form(plan, tasks):
     return plan_view._plan_form("编辑计划", plan, tasks, [], False, cb)
 
 
+def _label_text(label):
+    return label if isinstance(label, str) else getattr(label, "value", "")
+
+
 def _param_rows(form):
     """批量值参数行：（名称, 值控件）。"""
     rows = []
@@ -35,8 +39,14 @@ def _override_tiles(form):
 
     def walk(node):
         for ch in getattr(node, "controls", []) or []:
-            if type(ch).__name__ == "ExpansionTile":
-                tiles[ch.title.value.split("（")[0]] = ch.controls[0].controls
+            if type(ch).__name__ == "Accordion":
+                for item in ch.items:
+                    title = (
+                        item.title
+                        if isinstance(item.title, str)
+                        else item.title.value
+                    )
+                    tiles[title.split("（")[0]] = item.content.controls
             walk(ch)
 
     walk(form)
@@ -64,9 +74,9 @@ def test_batch_section_has_shared_param_and_add_candidates():
         r
         for r in form.controls
         if len(getattr(r, "controls", []) or []) == 1
-        and getattr(r.controls[0], "label", "") == "添加批量值参数"
+        and _label_text(getattr(r.controls[0], "label", None)) == "添加批量值参数"
     )
-    assert [o.key for o in add_row.controls[0].options] == ["env:USER"]
+    assert [o.value for o in add_row.controls[0].options] == ["env:USER"]
 
 
 def _walk(node):
@@ -110,7 +120,8 @@ def test_task_selection_shows_case_gate_summary_and_config_button():
     failure_dropdown = next(
         c
         for c in controls
-        if type(c).__name__ == "Dropdown" and getattr(c, "label", "") == "失败处理"
+        if type(c).__name__ == "Select"
+        and _label_text(getattr(c, "label", None)) == "失败处理"
     )
     assert failure_dropdown.value == FailureAction.CASES.value
     assert failure_dropdown.data == a.id
@@ -126,14 +137,14 @@ def test_task_selection_shows_case_gate_summary_and_config_button():
         c
         for c in controls
         if type(c).__name__ == "Checkbox"
-        and (getattr(c, "label", "") or "").startswith("test_a.py/")
+        and _label_text(getattr(c, "label", None)).startswith("test_a.py/")
     ]
 
     config_button = next(
         c
         for c in controls
-        if type(c).__name__ == "Container"
-        and getattr(getattr(c, "content", None), "value", None) == "配置判定用例"
+        if type(c).__name__ == "Button"
+        and _label_text(getattr(c, "content", None)) == "配置判定用例"
     )
     config_button.on_click(None)
     assert opened == [a.id]
@@ -160,8 +171,8 @@ def test_task_selection_case_gate_disabled_for_task_without_cases():
     config_button = next(
         c
         for c in controls
-        if type(c).__name__ == "Container"
-        and getattr(getattr(c, "content", None), "value", None) == "配置判定用例"
+        if type(c).__name__ == "Button"
+        and _label_text(getattr(c, "content", None)) == "配置判定用例"
     )
     assert config_button.disabled is True
     assert opened == []
@@ -227,16 +238,17 @@ def test_case_gate_dialog_returns_selected_cases_and_rule():
     dropdown = next(
         c
         for c in controls
-        if type(c).__name__ == "Dropdown" and getattr(c, "label", "") == "判定方式"
+        if type(c).__name__ == "Select"
+        and _label_text(getattr(c, "label", None)) == "判定方式"
     )
     dropdown.value = CasePassRule.ANY.value
-    dropdown.on_select(SimpleNamespace(control=dropdown))
+    dropdown.on_change(SimpleNamespace(control=dropdown))
 
     second = next(
         c
         for c in controls
         if type(c).__name__ == "Checkbox"
-        and getattr(c, "label", "") == "test_a.py/test_two"
+        and _label_text(getattr(c, "label", None)) == "test_a.py/test_two"
     )
     second.value = True
     second.on_change(SimpleNamespace(control=second))
