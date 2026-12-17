@@ -65,18 +65,16 @@ def _paths_cell(row) -> ft.Control:
 
 @ft.component
 def TestView():
-    tick, set_tick = ft.use_state(0)
-    sub_ref = ft.use_ref(None)
-    if sub_ref.current is None:
-        sub_ref.current = lambda: set_tick(lambda prev: prev + 1)
-        run_store.subscribe(sub_ref.current)
+    _tick, set_tick = ft.use_state(0)
 
-    def _cleanup():
-        if sub_ref.current is not None:
-            run_store.unsubscribe(sub_ref.current)
-            sub_ref.current = None
+    def subscribe_run_updates():
+        def on_run_change():
+            set_tick(lambda prev: prev + 1)
 
-    ft.use_effect(_cleanup, [])
+        run_store.subscribe(on_run_change)
+        return lambda: run_store.unsubscribe(on_run_change)
+
+    ft.use_effect(subscribe_run_updates, [])
 
     run = run_store.get_current()
 

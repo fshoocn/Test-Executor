@@ -89,13 +89,14 @@ def match_set(set_filter: str, item_sets: str) -> bool:
 
 
 def match_filter(query: str, item: CaseItem) -> bool:
-    """用例筛选：空格分隔多个条件，条件之间是“与”关系，可自由组合。
+    """用例搜索/筛选：空格分隔多个条件，条件之间是“与”关系，可自由组合。
 
+    - 普通关键字：同时匹配用例全路径、用例名、测试集合、描述与标签；
     - ``name:xxx``：按用例名过滤；
     - ``set:xxx``：按测试集合（文件/类）过滤；
     - ``desc:xxx``：按测试描述过滤；
     - ``tag:xxx`` / ``@xxx``：按标签过滤；
-    - 不带前缀的条件：对 "文件/类/用例名" 全路径过滤。
+    - 任一条件以 ``-`` 开头表示排除（如 ``-slow``、``-tag:perf``）。
 
     所有条件都支持 ``*``/``?`` 通配符（如 ``set:test_*.py``、``desc:*登录*``），
     不含通配符时不区分大小写子串匹配。
@@ -103,7 +104,9 @@ def match_filter(query: str, item: CaseItem) -> bool:
     terms = (query or "").split()
     if not terms:
         return True
-    for term in terms:
+    for raw_term in terms:
+        negate = raw_term.startswith("-") and len(raw_term) > 1
+        term = raw_term[1:] if negate else raw_term
         lower = term.lower()
         if lower.startswith("tag:"):
             ok = match_tags(lower[4:], item.tags)
@@ -116,10 +119,40 @@ def match_filter(query: str, item: CaseItem) -> bool:
         elif lower.startswith("desc:"):
             ok = term_match(lower[5:], item.description)
         else:
-            ok = term_match(lower, item.key)
+            ok = (
+                term_match(lower, item.key)
+                or term_match(lower, item.name)
+                or term_match(lower, item.sets)
+                or term_match(lower, item.description)
+                or match_tags(lower, item.tags)
+            )
+        if negate:
+            ok = not ok
         if not ok:
             return False
     return True
+
+
+def selected_case_items(
+    case_items: list[CaseItem], selected_keys: list[str]
+) -> list[CaseItem]:
+    """按已选 key 顺序返回用例项；脚本中已不存在的历史 key 也保留占位项。"""
+    by_key = {item.key: item for item in case_items}
+    result: list[CaseItem] = []
+    for key in dict.fromkeys(selected_keys):
+        item = by_key.get(key)
+        if item is None:
+            sets = key.rsplit("/", 1)[0] if "/" in key else ""
+            item = CaseItem(
+                key=key,
+                name=key.rsplit("/", 1)[-1],
+                sets=sets,
+                description="",
+                tags=[],
+                set_paths=(sets,) if sets else (),
+            )
+        result.append(item)
+    return result
 
 
 def filter_cases(

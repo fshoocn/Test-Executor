@@ -105,7 +105,7 @@ class TestPlan:
     removed_param_ids: list[str] = field(default_factory=list)
     """已移出批量值的参数（"来源:名字"）：由各任务单独设置，不会被自动加入批量值。"""
     task_failure: dict[str, FailureAction] = field(default_factory=dict)
-    """按任务 id 记录失败处理方案（未设置的任务默认全部通过才继续）。"""
+    """按执行实例 id 记录失败处理方案（未设置的任务默认失败不影响后续任务）。"""
     task_case_gate: dict[str, CaseGate] = field(default_factory=dict)
     """按任务 id 记录指定用例判定配置（仅失败处理为“按指定用例判定”的任务有效）。"""
     overrides: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -216,10 +216,14 @@ class TestPlan:
         }
 
     def failure_action(self, entry_id: str) -> FailureAction:
-        """某次任务执行后的继续判定方案；末项或单任务计划统一不设置策略。"""
+        """某次任务执行后的继续判定方案；末项或单任务计划不设置策略。
+
+        中间执行项未显式配置时默认 ``CONTINUE``（失败不影响后续任务），
+        用户手动选择 ``STOP`` / ``CASES`` 时以保存的配置为准。
+        """
         if not self.needs_failure_action(entry_id):
             return FailureAction.STOP
-        return self.task_failure.get(entry_id, FailureAction.STOP)
+        return self.task_failure.get(entry_id, FailureAction.CONTINUE)
 
     def case_gate(self, entry_id: str) -> CaseGate | None:
         """某次执行配置的指定用例判定；未配置或策略不是指定用例时返回 None。"""
@@ -322,7 +326,7 @@ class TestPlan:
             try:
                 task_failure[task_id] = FailureAction(action)
             except ValueError:
-                task_failure[task_id] = FailureAction.STOP
+                task_failure[task_id] = FailureAction.CONTINUE
         task_case_gate: dict[str, CaseGate] = {}
         for task_id, raw_gate in (data.get("task_case_gate") or {}).items():
             if isinstance(raw_gate, dict):

@@ -34,7 +34,7 @@ def _sample_plan() -> TestPlan:
 
 
 def test_per_task_failure_action():
-    """失败处理按任务独立设置；未设置默认停止。"""
+    """失败处理按任务独立设置；未设置默认继续。"""
     plan = TestPlan(
         task_ids=["A", "B"], task_failure={"A": FailureAction.CONTINUE}
     )
@@ -60,6 +60,25 @@ def test_per_task_failure_action():
         "overrides": {},
     })
     assert bad.failure_action("A") == FailureAction.STOP
+
+
+def test_unconfigured_middle_task_defaults_to_continue():
+    """新加入计划的中间任务未手动配置时默认失败不影响后续任务。"""
+    plan = TestPlan(task_ids=["A", "B", "C"])
+    assert plan.failure_action("A") == FailureAction.CONTINUE
+    assert plan.failure_action("B") == FailureAction.CONTINUE
+    assert plan.failure_action("C") == FailureAction.STOP
+    assert plan.normalized_task_failure() == {}
+
+
+def test_invalid_failure_action_falls_back_to_continue():
+    """非法失败处理值回退为新默认：不影响后续任务。"""
+    plan = TestPlan.from_dict({
+        "name": "P",
+        "task_ids": ["A", "B"],
+        "task_failure": {"A": "bogus"},
+    })
+    assert plan.failure_action("A") == FailureAction.CONTINUE
 
 
 def test_plan_from_dict_tolerates_missing_fields():

@@ -15,6 +15,9 @@ from services.case_filter import (
 from services.case_filter import (
     match_set as _match_set,
 )
+from services.case_filter import (
+    selected_case_items as _selected_case_items,
+)
 
 
 def test_canoe_cfg_hides_discover_row():
@@ -82,6 +85,29 @@ def test_dimensions_combine_with_and():
     assert _match_filter("set:TestLogout tag:P0", ITEM)
     assert not _match_filter("name:logout desc:超时", ITEM)
     assert not _match_filter("name:login set:TestLogout", ITEM)
+
+
+def test_plain_term_searches_all_fields_by_default():
+    assert _match_filter("会话", ITEM)
+    assert _match_filter("smoke", ITEM)
+    assert _match_filter("TestLogout", ITEM)
+    assert _match_filter("test_login.py", ITEM)
+    assert not _match_filter("signup", ITEM)
+
+
+def test_negation_terms_exclude_matches():
+    assert _match_filter("logout -smoke", ITEM) is False
+    assert _match_filter("logout -perf", ITEM) is True
+    assert _match_filter("-tag:perf logout", ITEM) is True
+    assert _match_filter("logout -name:logout", ITEM) is False
+
+
+def test_selected_case_items_keeps_order_and_unknown_keys():
+    items = [ITEM, ITEM2]
+    result = _selected_case_items(items, [ITEM2.key, ITEM.key, "old/test_gone"])
+    assert [item.key for item in result] == [ITEM2.key, ITEM.key, "old/test_gone"]
+    assert result[2].name == "test_gone"
+    assert result[2].sets == "old"
 
 
 def test_set_dropdown_includes_child_sets():

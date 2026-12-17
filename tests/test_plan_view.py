@@ -157,6 +157,25 @@ def test_task_selection_shows_case_gate_summary_and_config_button():
     assert opened == [a.id]
 
 
+def test_task_selection_default_failure_action_continues():
+    """计划编辑中新加入任务的默认失败处理为“失败不影响后续任务”。"""
+    a = Task(name="A")
+    b = Task(name="B")
+    draft = TestPlan(task_ids=[a.id, b.id])
+    cb, _ = _case_gate_cb()
+    controls = list(
+        _walk(plan_view._task_selection_ui(draft, [a, b], cb))
+    )
+    failure_dropdowns = [
+        c
+        for c in controls
+        if type(c).__name__ == "Select"
+        and _label_text(getattr(c, "label", None)) == "失败处理"
+    ]
+    assert len(failure_dropdowns) == 1
+    assert failure_dropdowns[0].value == FailureAction.CONTINUE.value
+
+
 def test_task_selection_allows_repeated_add_and_entry_level_ordering():
     """同一任务可多次添加：每次执行独立成卡片，可单独排序和移除。"""
     task = Task(name="A", description="任务A", script_name="smoke")

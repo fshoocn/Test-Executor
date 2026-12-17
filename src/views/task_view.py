@@ -17,17 +17,21 @@ from services.case_filter import (
     filter_cases,
     is_canoe_script,
     iter_cases,
+    match_filter,
+    selected_case_items,
 )
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     PARAM_KIND_OPTIONS,
     SOURCE_OPTIONS,
+    AdaptiveDialog,
     Checkbox,
     Input,
     Select,
     btn,
     confirm_dialog,
     empty_hint,
+    fit_dialog_size,
     page_title,
     required_error,
     section_title,
@@ -212,6 +216,160 @@ def _option_add_row(draft, discovered, discovering, cb, error=""):
     )
 
 
+def _open_selected_cases_dialog(
+    page, items: list[CaseItem], *, known_keys: set[str] | None = None
+) -> None:
+    """一键查看当前任务所有已勾选用例，并支持在已选范围内搜索。
+
+    对话框在事件回调中构建，不能使用组件化 DataTable（需渲染上下文），
+    因此这里直接使用普通 Flet 控件并按页加载，避免大量已选用例一次渲染。
+    """
+    all_items = list(items)
+    query = {"value": ""}
+    page_size = 200
+    shown_limit = {"value": page_size}
+    count_text = ft.Text("", size=12, color=ft.Colors.GREY)
+    list_holder = ft.Container()
+
+    def row_control(item: CaseItem, *, header: bool = False):
+        description = item.description
+        if known_keys is not None and item.key not in known_keys:
+            description = "该用例在当前脚本中已不存在"
+        key_text = "用例名" if header else item.key
+        tags_text = "标签" if header else ", ".join(item.tags)
+        desc_text = "描述" if header else description
+        key_control = ft.Text(
+            key_text,
+            size=12,
+            width=360,
+            weight=ft.FontWeight.BOLD if header else ft.FontWeight.NORMAL,
+            no_wrap=True,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            tooltip=None if header else item.key,
+        )
+        tags_control = ft.Text(
+            tags_text,
+            size=12,
+            width=140,
+            weight=ft.FontWeight.BOLD if header else ft.FontWeight.NORMAL,
+            no_wrap=True,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        desc_control = ft.Text(
+            desc_text,
+            size=12,
+            expand=True,
+            weight=ft.FontWeight.BOLD if header else ft.FontWeight.NORMAL,
+            no_wrap=True,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            tooltip=None if header or not desc_text else desc_text,
+        )
+        return ft.Container(
+            content=ft.Row(
+                [key_control, tags_control, desc_control],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            padding=ft.Padding.symmetric(horizontal=8, vertical=5),
+            border=ft.Border.only(
+                bottom=ft.BorderSide(1, ft.Colors.GREY_200)
+            ),
+        )
+
+    def refresh(update_page: bool = True) -> None:
+        matched = [item for item in all_items if match_filter(query["value"], item)]
+        shown = matched[: shown_limit["value"]]
+        count_text.value = (
+            f"显示 {len(shown)} / {len(matched)} 条匹配（已选共 {len(all_items)} 条）"
+        )
+        rows: list[ft.Control] = [row_control(all_items[0], header=True)] if all_items else []
+        rows.extend(row_control(item) for item in shown)
+        if not matched:
+            message = "当前任务未勾选任何用例" if not all_items else "没有匹配的已选用例"
+            rows.append(
+                ft.Container(
+                    content=ft.Text(message, color=ft.Colors.GREY),
+                    padding=20,
+                    alignment=ft.Alignment.CENTER,
+                )
+            )
+        list_controls: list[ft.Control] = [
+            ft.ListView(controls=rows, height=360, spacing=0)
+        ]
+        remaining = len(matched) - len(shown)
+        if remaining > 0:
+            list_controls.append(
+                btn(
+                    f"加载更多（剩余 {remaining} 条）",
+                    lambda e: _load_more(),
+                )
+            )
+        list_holder.content = ft.Column(list_controls, spacing=8, tight=True)
+        if update_page:
+            page.update()
+
+    def _load_more() -> None:
+        shown_limit["value"] += page_size
+        refresh()
+
+    def on_search(e):
+        query["value"] = e.control.value or ""
+        shown_limit["value"] = page_size
+        refresh()
+
+    search = Input(
+        label="在已选用例中搜索",
+        value="",
+        placeholder="搜索用例名/文件/标签/描述；空格=且，-排除，支持 * ?",
+        prefix_icon=ft.Icons.SEARCH,
+        expand=True,
+        on_change=on_search,
+    )
+    refresh(update_page=False)
+    body = ft.Container(
+        content=ft.Column(
+            [search, count_text, list_holder],
+            spacing=10,
+            tight=True,
+        )
+    )
+    dialog: AdaptiveDialog | None = None
+
+    def close(e=None):
+        if dialog is not None:
+            dialog.release()
+        page.pop_dialog()
+
+    def dismiss(_=None):
+        if dialog is not None:
+            dialog.release()
+
+    dialog = AdaptiveDialog(
+        modal=True,
+        variant=shad.DialogVariant.ALERT,
+        title=ft.Text(
+            f"已勾选用例（{len(all_items)} 条）",
+            size=18,
+            weight=ft.FontWeight.BOLD,
+        ),
+        content=body,
+        actions=[btn("关闭", close)],
+        on_dismiss=dismiss,
+    )
+    dialog.fit_content(
+        page,
+        lambda width, height: fit_dialog_size(
+            desired_width=860,
+            desired_height=520,
+            window_width=width,
+            window_height=height,
+            min_width=420,
+            min_height=260,
+        ),
+    )
+    page.show_dialog(dialog)
+
+
 def _task_form(
     title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets,
     discovered, discovering, discover_error, timeout_text, show_errors, cb,
@@ -305,37 +463,57 @@ def _task_form(
                 height=320,
                 padding=10,
             )
+        filters_active = bool(
+            (filters.get("case") or "").strip()
+            or filters.get("tag")
+            or filters.get("set")
+            or filters.get("desc")
+        )
         case_controls.extend(
             [
                 ft.Row(
                     [
                         Input(
-                            label="用例筛选（name:/set:/desc:/tag: 前缀、* ? 通配符、空格组合）",
-                            value=filters["case"],
+                            label="搜索用例",
+                            value=filters.get("case", ""),
+                            placeholder="搜索用例名/文件/标签/描述；空格=且，-词=排除，支持 * ?",
+                            prefix_icon=ft.Icons.SEARCH,
                             expand=True,
                             on_change=cb["case_search"],
                         ),
-                        Select(
-                            label="标签",
-                            value=filters["tag"] or "__all__",
-                            options=[
-                                shad.SelectOption(value="__all__", text="全部标签"),
-                                *[shad.SelectOption(value=t, text=t) for t in all_tags],
-                            ],
-                            width=160,
-                            on_change=cb["tag_filter"],
+                        btn(
+                            "重置筛选",
+                            cb["clear_filters"],
+                            disabled=not filters_active,
                         ),
-                        btn("全选筛选结果", lambda e: cb["batch"](True)),
-                        btn("清除筛选结果", lambda e: cb["batch"](False)),
+                        btn(
+                            f"查看已选（{len(draft.case_keys)}）",
+                            cb["show_selected"],
+                        ),
                     ],
                     spacing=10,
                     vertical_alignment=ft.CrossAxisAlignment.END,
                 ),
+                ft.Text(
+                    "多个条件用空格分隔（同时满足），- 开头表示排除，支持 * ? 通配符；可选前缀：name: set: desc: tag:",
+                    size=11,
+                    color=ft.Colors.GREY,
+                ),
                 ft.Row(
                     [
                         Select(
+                            label="标签",
+                            value=filters.get("tag") or "__all__",
+                            options=[
+                                shad.SelectOption(value="__all__", text="全部标签"),
+                                *[shad.SelectOption(value=t, text=t) for t in all_tags],
+                            ],
+                            width=200,
+                            on_change=cb["tag_filter"],
+                        ),
+                        Select(
                             label="测试集合",
-                            value=filters["set"] or "__all__",
+                            value=filters.get("set") or "__all__",
                             options=[
                                 shad.SelectOption(value="__all__", text="全部集合"),
                                 *[shad.SelectOption(value=s, text=s) for s in all_sets],
@@ -343,23 +521,35 @@ def _task_form(
                             expand=True,
                             on_change=cb["set_filter"],
                         ),
-                        Input(
-                            label="测试描述筛选（* ? 通配符）",
-                            value=filters["desc"],
-                            expand=True,
-                            on_change=cb["desc_search"],
-                        ),
                     ],
                     spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.END,
                 ),
                 ft.Row(
                     [
                         shad.Badge(
                             f"已选 {len(draft.case_keys)} / {len(all_case_keys)} 条用例",
                             variant=shad.BadgeVariant.SECONDARY,
-                        )
+                        ),
+                        shad.Badge(
+                            f"筛选结果 {len(visible_items)} / {len(all_case_keys)} 条",
+                            variant=shad.BadgeVariant.OUTLINE,
+                        ),
+                        btn("追加全选筛选结果", lambda e: cb["batch"](True)),
+                        btn("清除筛选结果", lambda e: cb["batch"](False)),
+                        btn(
+                            "清空已选",
+                            cb["clear_selected"],
+                            disabled=not draft.case_keys,
+                        ),
                     ],
-                    tight=True,
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Text(
+                    "筛选只影响下方列表显示；“追加全选筛选结果”会把当前筛选结果加入已选，不会清除其它已选用例。",
+                    size=11,
+                    color=ft.Colors.GREY,
                 ),
             ]
         )
@@ -637,6 +827,23 @@ def TaskView():
             keys -= set(visible_case_keys)
         set_draft(replace(draft, case_keys=sorted(keys)))
 
+    def on_clear_filters(e):
+        set_case_query("")
+        set_set_filter("")
+        set_desc_query("")
+        set_tag_filter("")
+
+    def on_clear_selected(e):
+        set_draft(replace(draft, case_keys=[]))
+
+    def on_show_selected(e):
+        items = selected_case_items(case_items, draft.case_keys)
+        _open_selected_cases_dialog(
+            ft.context.page,
+            items,
+            known_keys={item.key for item in case_items},
+        )
+
     def on_case_search(e):
         set_case_query(e.control.value or "")
 
@@ -713,6 +920,9 @@ def TaskView():
         "case_select": on_case_select,
         "batch": on_batch,
         "case_search": on_case_search,
+        "clear_filters": on_clear_filters,
+        "clear_selected": on_clear_selected,
+        "show_selected": on_show_selected,
         "set_filter": on_set_filter,
         "desc_search": on_desc_search,
         "tag_filter": on_tag_filter,

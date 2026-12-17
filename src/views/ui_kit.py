@@ -282,6 +282,7 @@ class Input(ft.Column):
         max_lines=None,
         key=None,
         tooltip=None,
+        prefix_icon=None,
     ):
         self._label = label
         has_error = bool(error_text)
@@ -297,6 +298,7 @@ class Input(ft.Column):
         focused_border = ft.Colors.RED if has_error else ft.Colors.GREY_500
         self._field = ft.TextField(
             value=value,
+            prefix_icon=prefix_icon,
             hint_text=str(placeholder) if placeholder is not None else None,
             hint_style=ft.TextStyle(
                 font_family=APP_FONT_FAMILY,

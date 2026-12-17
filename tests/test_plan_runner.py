@@ -121,6 +121,27 @@ def test_continue_policy_runs_all(tmp_path, monkeypatch):
     assert run.status == RunStatus.FAILED  # 含失败任务
 
 
+def test_default_plan_does_not_skip_after_failure(tmp_path, monkeypatch):
+    """计划未手动配置失败处理时，前一任务失败默认不影响后续任务。"""
+    _fresh_store(tmp_path, monkeypatch)
+    calls = []
+
+    def fake(task, params, log):
+        calls.append(task.name)
+        return ExecResult(ok=task.name != "T1", passed=0, failed=1, total=1)
+
+    tasks = [Task(name=n) for n in ("T1", "T2", "T3")]
+    plan = TestPlan(name="P", task_ids=[t.id for t in tasks])
+    run = _run_sync(plan, tasks, monkeypatch, fake)
+
+    assert calls == ["T1", "T2", "T3"]
+    assert [t.status for t in run.tasks] == [
+        RunStatus.FAILED,
+        RunStatus.PASSED,
+        RunStatus.PASSED,
+    ]
+
+
 def test_same_task_runs_multiple_times_with_own_params(tmp_path, monkeypatch):
     """同一任务多次加入计划时按执行实例分别传参，每次执行各产出一条结果。"""
     _fresh_store(tmp_path, monkeypatch)
@@ -616,7 +637,7 @@ def test_pytest_options_passed_to_command_line(tmp_path, monkeypatch):
 
 
 def test_missing_task_marked_failed_and_applies_policy(tmp_path, monkeypatch):
-    """计划引用不存在的任务：显式标记失败（不静默跳过），默认策略停止后续。"""
+    """计划引用不存在的任务：显式标记失败（不静默跳过），配置为停止时跳过后续。"""
     _fresh_store(tmp_path, monkeypatch)
     calls = []
 
@@ -626,7 +647,11 @@ def test_missing_task_marked_failed_and_applies_policy(tmp_path, monkeypatch):
 
     monkeypatch.setattr(plan_runner, "_execute_task", fake)
     t1, t2 = Task(name="T1"), Task(name="T2")
-    plan = TestPlan(name="P", task_ids=[t1.id, "ghost-id", t2.id])
+    plan = TestPlan(
+        name="P",
+        task_ids=[t1.id, "ghost-id", t2.id],
+        task_failure={"ghost-id": FailureAction.STOP},
+    )
     run = PlanRun(
         plan_name="P", status=RunStatus.RUNNING,
         tasks=[TaskResult(name=n) for n in ("T1", "<缺失任务 ghost-id>", "T2")],
@@ -636,7 +661,7 @@ def test_missing_task_marked_failed_and_applies_policy(tmp_path, monkeypatch):
     ghost = run.tasks[1]
     assert ghost.status == RunStatus.FAILED
     assert "不存在" in ghost.message
-    assert calls == ["T1"]  # 默认失败即停，T2 跳过
+    assert calls == ["T1"]  # 配置为失败即停，T2 跳过
     assert run.tasks[2].status == RunStatus.SKIPPED
     assert run.status == RunStatus.FAILED
 
