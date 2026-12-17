@@ -59,15 +59,25 @@ def add_channel(channel: NotificationChannel) -> None:
     _store.add(_protected(channel))
 
 
-def update_channel(index: int, channel: NotificationChannel) -> None:
-    """替换指定位置的通知渠道并保存（webhook 加密落盘）。"""
+def update_channel(index: int, channel: NotificationChannel) -> list[str]:
+    """替换指定位置的通知渠道并保存（webhook 加密落盘）。
+
+    渠道被停用时，同步从所有引用它的计划中移除该渠道配置（计划保留），
+    返回受影响的计划名列表；启用/普通编辑返回空列表。
+    """
     _check_unique_name(channel.name, exclude_index=index)
     _store.update(index, _protected(channel))
+    if channel.enabled:
+        return []
+    return plan_store.mutate_plans(lambda plan: plan.drop_notify_channel(channel.id))
 
 
-def delete_channel(index: int) -> None:
-    """删除指定位置的通知渠道并保存（不动计划引用，请用 :func:`delete_channel_with_refs`）。"""
+def delete_channel(index: int) -> list[str]:
+    """删除指定位置的通知渠道并同步清理所有计划中的引用，返回受影响计划名。"""
+    channel_id = _store.get(index).id
+    affected = plan_store.mutate_plans(lambda plan: plan.drop_notify_channel(channel_id))
     _store.delete(index)
+    return affected
 
 
 def find_channel_references(index: int) -> list[str]:
@@ -81,7 +91,4 @@ def delete_channel_with_refs(index: int) -> list[str]:
 
     返回受影响的计划名列表。
     """
-    channel_id = _store.get(index).id
-    affected = plan_store.mutate_plans(lambda plan: plan.drop_notify_channel(channel_id))
-    _store.delete(index)
-    return affected
+    return delete_channel(index)

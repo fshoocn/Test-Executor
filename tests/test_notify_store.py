@@ -65,6 +65,52 @@ def test_delete_channel_with_refs_removes_plan_references():
     assert p2.notify_channel_ids == ["其他渠道"]
 
 
+def test_disable_channel_removes_plan_references():
+    """停用渠道时同步从所有计划中移除该渠道配置（计划保留）。"""
+    channel = _channel()
+    notify_store.add_channel(channel)
+    plan_store.add_plan(
+        TestPlan(name="P1", notify_channel_ids=[channel.id, "其他渠道"])
+    )
+    plan_store.add_plan(TestPlan(name="P2", notify_channel_ids=["其他渠道"]))
+
+    affected = notify_store.update_channel(
+        0, replace(channel, enabled=False)
+    )
+
+    assert affected == ["P1"]
+    assert notify_store.get_channels()[0].enabled is False
+    p1, p2 = plan_store.get_plans()
+    assert p1.notify_channel_ids == ["其他渠道"]
+    assert p2.notify_channel_ids == ["其他渠道"]
+
+
+def test_reenable_channel_does_not_restore_plan_references():
+    """重新启用渠道不会自动恢复已从计划中移除的配置。"""
+    channel = _channel()
+    notify_store.add_channel(channel)
+    plan_store.add_plan(TestPlan(name="P1", notify_channel_ids=[channel.id]))
+
+    notify_store.update_channel(0, replace(channel, enabled=False))
+    affected = notify_store.update_channel(0, replace(channel, enabled=True))
+
+    assert affected == []
+    assert plan_store.get_plans()[0].notify_channel_ids == []
+
+
+def test_delete_channel_directly_cleans_plan_references():
+    """直接删除渠道同样同步清理计划引用。"""
+    channel = _channel()
+    notify_store.add_channel(channel)
+    plan_store.add_plan(TestPlan(name="P1", notify_channel_ids=[channel.id]))
+
+    affected = notify_store.delete_channel(0)
+
+    assert affected == ["P1"]
+    assert notify_store.get_channels() == []
+    assert plan_store.get_plans()[0].notify_channel_ids == []
+
+
 def test_webhook_not_plaintext_on_disk(tmp_path):
     """webhook 密文落盘、接口读回明文（DPAPI 可用时）。"""
     if secret_store._win32crypt() is None:

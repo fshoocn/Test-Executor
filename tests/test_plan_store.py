@@ -422,6 +422,10 @@ def test_notification_templates_visible_only_with_selected_channels():
         [feishu, NotificationChannel(name="企微")],
     )
 
+    disabled = NotificationChannel(name="停用飞书", enabled=False)
+    plan.notify_channel_ids = [disabled.id]
+    assert not notification_templates_visible(plan, [disabled])
+
 
 def test_notify_mode_options_use_normal_text_weight():
     """通知模式下拉选项包含三种组合时机且文本不包含旧双模式文案。"""

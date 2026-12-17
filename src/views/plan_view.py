@@ -833,11 +833,13 @@ def _task_selection_ui(
 
 
 def notification_templates_visible(draft, channels) -> bool:
-    """计划已勾选至少一个可用通知渠道时显示模板配置。"""
+    """计划已勾选至少一个已启用的通知渠道时显示模板配置。"""
     if not channels or not draft.notify_channel_ids:
         return False
     selected = set(draft.notify_channel_ids)
-    return any(channel.id in selected for channel in channels)
+    return any(
+        channel.enabled and channel.id in selected for channel in channels
+    )
 
 
 def _plan_form(
@@ -867,14 +869,16 @@ def _plan_form(
         for i, p in enumerate(draft.params)
     ]
 
-    # 通知渠道（可多选；不勾选则执行完成后不发送通知）
+    # 通知渠道（可多选；仅已启用渠道可选，停用渠道的配置会同步移除）
     notify_rows = []
     for c in channels:
+        enabled = c.enabled
         notify_rows.append(
             Checkbox(
-                label=f"{c.name}（{'已启用' if c.enabled else '已停用'}）",
-                value=c.id in draft.notify_channel_ids,
+                label=f"{c.name}（{'已启用' if enabled else '已停用，不可选'}）",
+                value=enabled and c.id in draft.notify_channel_ids,
                 data=c.id,
+                disabled=not enabled,
                 on_change=cb["notify_toggle"],
             )
         )
@@ -1315,8 +1319,12 @@ def PlanView():
         )
 
     channels = notify_store.get_channels()
+    enabled_channel_ids = {c.id for c in channels if c.enabled}
     task_names_by_id = {t.id: t.name for t in tasks}
-    channel_names_by_id = {c.id: c.name for c in channels}
+    channel_names_by_id = {
+        c.id: c.name if c.enabled else f"{c.name}（已停用）"
+        for c in channels
+    }
 
     def start_create(e):
         set_draft_index(None)
@@ -1342,7 +1350,11 @@ def PlanView():
                 plan,
                 task_ids=list(plan.task_ids),
                 task_entry_ids=list(plan.task_entry_ids),
-                notify_channel_ids=list(plan.notify_channel_ids),
+                notify_channel_ids=[
+                    cid
+                    for cid in plan.notify_channel_ids
+                    if cid in enabled_channel_ids
+                ],
                 params=[replace(p) for p in merged],
                 overrides={t: dict(v) for t, v in plan.overrides.items()},
             )
@@ -1437,6 +1449,9 @@ def PlanView():
         plan = replace(
             draft,
             name=draft.name.strip(),
+            notify_channel_ids=[
+                cid for cid in draft.notify_channel_ids if cid in enabled_channel_ids
+            ],
             task_case_gate=cleaned_gates,
             overrides={
                 entry_id: {k: v for k, v in vals.items() if v != ""}
@@ -1674,6 +1689,8 @@ def PlanView():
     def on_notify_toggle(e):
         ids = set(draft.notify_channel_ids)
         if e.control.value:
+            if e.control.data not in enabled_channel_ids:
+                return
             ids.add(e.control.data)
         else:
             ids.discard(e.control.data)

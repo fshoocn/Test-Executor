@@ -10,6 +10,7 @@ from models import (
     CasePassRule,
     CaseSet,
     FailureAction,
+    NotificationChannel,
     Script,
     SingleCase,
     Task,
@@ -155,6 +156,35 @@ def test_task_selection_shows_case_gate_summary_and_config_button():
     )
     config_button.on_click(None)
     assert opened == [a.id]
+
+
+def test_plan_form_disables_stopped_notification_channels():
+    """计划编辑页仅允许勾选已启用渠道，停用渠道自动取消勾选并禁用。"""
+    enabled = NotificationChannel(name="启用渠道", enabled=True)
+    disabled = NotificationChannel(name="停用渠道", enabled=False)
+    draft = TestPlan(
+        task_ids=[],
+        notify_channel_ids=[enabled.id, disabled.id],
+    )
+    cb = defaultdict(lambda: (lambda e=None: None))
+
+    form = plan_view._plan_form(
+        "编辑计划", draft, [], [enabled, disabled], False, cb
+    )
+    controls = list(_walk(form))
+    boxes = [
+        c for c in controls if type(c).__name__ == "Checkbox"
+    ]
+    enabled_box = next(
+        c for c in boxes if "启用渠道" in _label_text(c.label)
+    )
+    disabled_box = next(
+        c for c in boxes if "停用渠道" in _label_text(c.label)
+    )
+    assert enabled_box.disabled is not True
+    assert enabled_box.value is True
+    assert disabled_box.disabled is True
+    assert disabled_box.value is False
 
 
 def test_task_selection_short_lists_do_not_nest_scroll():

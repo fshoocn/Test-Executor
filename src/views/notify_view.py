@@ -150,8 +150,14 @@ def NotifyView():
 
     def on_toggle_enabled(index, e):
         channel = replace(notify_store.get_channels()[index], enabled=bool(e.control.value))
-        notify_store.update_channel(index, channel)
+        affected = notify_store.update_channel(index, channel)
         refresh()
+        if affected:
+            show_message(
+                "已停用渠道，并从以下计划的通知渠道中同步移除（计划保留）：\n"
+                + "、".join(affected),
+                title="渠道已停用",
+            )
 
     def on_save(e):
         # 必填校验：渠道名称、Webhook 地址
@@ -162,11 +168,12 @@ def NotifyView():
             set_show_errors(True)  # 必填项未填写：显示错误提示
             return
         channel = replace(draft, name=draft.name.strip())
+        affected: list[str] = []
         try:
             if draft_index is None:
                 notify_store.add_channel(channel)
             else:
-                notify_store.update_channel(draft_index, channel)
+                affected = notify_store.update_channel(draft_index, channel)
         except ValueError as ex:  # 渠道名查重失败
             show_message(str(ex), title="保存失败")
             return
@@ -174,6 +181,12 @@ def NotifyView():
         set_draft(None)
         set_draft_index(None)
         set_show_errors(False)
+        if affected:
+            show_message(
+                "渠道当前为停用状态，已从以下计划的通知渠道中同步移除（计划保留）：\n"
+                + "、".join(affected),
+                title="已更新计划",
+            )
 
     async def send_channel(channel):
         """发送固定连接测试消息到指定渠道，返回 (是否成功, 说明)。"""
