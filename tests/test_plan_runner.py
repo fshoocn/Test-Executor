@@ -498,6 +498,76 @@ def test_pytest_selected_cases_only(tmp_path, monkeypatch):
     assert (res.total, res.passed, res.failed) == (1, 1, 0)
 
 
+def test_same_script_tasks_keep_independent_case_targets(tmp_path, monkeypatch):
+    """同一脚本的不同任务各自只执行本任务勾选的用例，不合并、不互相修改。"""
+    from services import paths
+
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
+    folder = _make_pytest_folder(tmp_path)
+    task_a = Task(
+        name="A",
+        script_path=str(folder),
+        case_mode=CaseMode.SELECTED,
+        case_keys=["test_ok.py/test_pass"],
+    )
+    task_b = Task(
+        name="B",
+        script_path=str(folder),
+        case_mode=CaseMode.SELECTED,
+        case_keys=["test_bad.py/test_fail"],
+    )
+    logs_a: list[str] = []
+    logs_b: list[str] = []
+
+    res_a = plan_runner._execute_task(task_a, [], logs_a.append)
+    res_b = plan_runner._execute_task(task_b, [], logs_b.append)
+
+    cmd_a = next(line for line in logs_a if "执行命令" in line)
+    cmd_b = next(line for line in logs_b if "执行命令" in line)
+    assert "test_ok.py::test_pass" in cmd_a
+    assert "test_bad.py::test_fail" not in cmd_a
+    assert "test_bad.py::test_fail" in cmd_b
+    assert "test_ok.py::test_pass" not in cmd_b
+    assert res_a.case_results == {"test_ok::test_pass": "passed"}
+    assert res_b.case_results == {"test_bad::test_fail": "failed"}
+    # 执行后任务自身配置保持不变
+    assert task_a.case_keys == ["test_ok.py/test_pass"]
+    assert task_b.case_keys == ["test_bad.py/test_fail"]
+
+
+def test_repeated_plan_execution_does_not_mutate_task_cases(tmp_path, monkeypatch):
+    """重复执行同一计划时，各任务仍使用各自配置的用例列表。"""
+    _fresh_store(tmp_path, monkeypatch)
+    task_a = Task(
+        name="A",
+        case_mode=CaseMode.SELECTED,
+        case_keys=["t.py/a"],
+    )
+    task_b = Task(
+        name="B",
+        case_mode=CaseMode.SELECTED,
+        case_keys=["t.py/b"],
+    )
+    plan = TestPlan(name="P", task_ids=[task_a.id, task_b.id])
+    seen: list[tuple[str, tuple[str, ...]]] = []
+
+    def fake(task, params, log):
+        seen.append((task.name, tuple(task.case_keys)))
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    _run_sync(plan, [task_a, task_b], monkeypatch, fake)
+    _run_sync(plan, [task_a, task_b], monkeypatch, fake)
+
+    assert seen == [
+        ("A", ("t.py/a",)),
+        ("B", ("t.py/b",)),
+        ("A", ("t.py/a",)),
+        ("B", ("t.py/b",)),
+    ]
+    assert task_a.case_keys == ["t.py/a"]
+    assert task_b.case_keys == ["t.py/b"]
+
+
 def test_pytest_env_params_injected(tmp_path, monkeypatch):
     """计划内填写的环境变量注入 pytest 进程。"""
     from services import paths

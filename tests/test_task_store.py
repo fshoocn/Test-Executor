@@ -62,6 +62,30 @@ def test_case_mode_round_trip():
     assert selected.case_keys == ["a/b/c"]
 
 
+def test_tasks_with_same_script_keep_independent_case_keys(tmp_path, monkeypatch):
+    """同一脚本下的不同任务，其已选用例列表互相独立，编辑一个不影响另一个。"""
+    _fresh(tmp_path, monkeypatch)
+    task_a = Task(
+        name="A",
+        script_id="script-1",
+        case_mode=CaseMode.SELECTED,
+        case_keys=["t.py/a"],
+    )
+    task_b = Task(
+        name="B",
+        script_id="script-1",
+        case_mode=CaseMode.SELECTED,
+        case_keys=["t.py/b"],
+    )
+    task_store.add_task(task_a)
+    task_store.add_task(task_b)
+
+    task_store.update_task(0, replace(task_a, case_keys=["t.py/a", "t.py/a2"]))
+
+    assert task_store.get_tasks()[0].case_keys == ["t.py/a", "t.py/a2"]
+    assert task_store.get_tasks()[1].case_keys == ["t.py/b"]
+
+
 def test_legacy_task_without_timeout_is_unlimited():
     """旧版存档/留空的 timeout_s：不限制（0），不是默认限时。"""
     task = Task.from_dict({"name": "old"})
