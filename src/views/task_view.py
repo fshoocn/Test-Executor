@@ -445,8 +445,7 @@ def _task_form(
                 selectable=True,
                 selected_keys=draft.case_keys,
                 on_select_change=cb["case_select"],
-                height=320,
-                render_batch_size=200,
+                render_batch_size=50,
             )
         else:
             case_box = shad.Card(
@@ -459,8 +458,6 @@ def _task_form(
                     ],
                     spacing=4,
                 ),
-                expand=True,
-                height=320,
                 padding=10,
             )
         filters_active = bool(

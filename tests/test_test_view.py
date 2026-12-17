@@ -5,6 +5,42 @@ from flet.components.component import Renderer
 from views import test_view
 
 
+class _FakePage:
+    width = 1280
+    height = 900
+    on_resize = None
+
+    def __init__(self):
+        self.dialog = None
+        self.popped = False
+        self.updates = 0
+
+    def show_dialog(self, dialog):
+        self.dialog = dialog
+
+    def pop_dialog(self):
+        self.popped = True
+
+    def update(self):
+        self.updates += 1
+
+
+def test_open_logs_dialog_shows_full_log_and_closes():
+    page = _FakePage()
+    lines = ["line 1", "line 2", "line 3"]
+
+    test_view._open_logs_dialog(page, lines)
+
+    dialog = page.dialog
+    assert dialog is not None
+    assert "执行日志（3 行）" in dialog.title.value
+    body = dialog.content.content
+    assert body.scroll is not None
+    assert "line 1" in body.controls[0].value
+    dialog.actions[0].on_click(None)
+    assert page.popped is True
+
+
 def test_test_view_subscribes_on_mount_and_unsubscribes_on_cleanup(monkeypatch):
     effects = []
     subscribed = []

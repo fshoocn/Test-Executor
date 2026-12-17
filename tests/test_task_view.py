@@ -142,9 +142,13 @@ def test_task_form_all_mode_shows_all_cases_without_case_table():
 
 def test_task_form_selected_mode_shows_redesigned_filter_toolbar(monkeypatch):
     """任务编辑页提供统一搜索、重置筛选、查看已选与清空已选。"""
-    monkeypatch.setattr(
-        task_view, "DataTable", lambda **kwargs: shad.Card(content=None)
-    )
+    table_kwargs = {}
+
+    def fake_table(**kwargs):
+        table_kwargs.update(kwargs)
+        return shad.Card(content=None)
+
+    monkeypatch.setattr(task_view, "DataTable", fake_table)
     script = Script(
         id="script-1",
         name="s",
@@ -206,6 +210,9 @@ def test_task_form_selected_mode_shows_redesigned_filter_toolbar(monkeypatch):
         "清除筛选结果",
         "清空已选",
     } <= set(button_labels)
+    # 用例表随页面滚动，不创建内部滚动容器（避免吞掉鼠标滚轮）
+    assert "height" not in table_kwargs
+    assert table_kwargs.get("render_batch_size") == 50
 
 
 class _FakePage:

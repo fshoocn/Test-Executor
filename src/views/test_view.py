@@ -7,7 +7,13 @@ import flet_shadcn_ui as shad
 from models import RunStatus
 from services import run_control, run_store
 from views.data_table import DataTable, TableColumn, TableRow
-from views.ui_kit import btn, empty_hint, page_title
+from views.ui_kit import (
+    AdaptiveDialog,
+    btn,
+    empty_hint,
+    fit_dialog_size,
+    page_title,
+)
 
 _STATUS_LABELS = {
     RunStatus.PENDING: "待执行",
@@ -46,21 +52,74 @@ def _status_text(status: RunStatus) -> ft.Control:
 
 
 def _paths_cell(row) -> ft.Control:
-    """报告/日志单元格：两行小字路径，超宽可横向滚动查看。"""
+    """报告/日志单元格：两行小字路径，超宽省略并通过悬停提示查看完整路径。"""
     t = row.data
-    return ft.Column(
-        [
-            ft.Row(
-                [ft.Text(t.report_path or "—", size=11, no_wrap=True, selectable=True)],
-                scroll=ft.ScrollMode.AUTO,
-            ),
-            ft.Row(
-                [ft.Text(t.log_dir or "—", size=11, no_wrap=True, selectable=True)],
-                scroll=ft.ScrollMode.AUTO,
-            ),
-        ],
-        spacing=0,
+
+    def path_text(path: str | None) -> ft.Text:
+        value = path or "—"
+        return ft.Text(
+            value,
+            size=11,
+            no_wrap=True,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            selectable=True,
+            tooltip=path or None,
+        )
+
+    return ft.Column([path_text(t.report_path), path_text(t.log_dir)], spacing=0)
+
+
+def _open_logs_dialog(page, lines: list[str]) -> None:
+    """在模态窗口查看完整执行日志（日志体在模态内滚动，不与页面滚动嵌套）。"""
+    shown = lines[-2000:]
+    prefix = (
+        [f"…（仅显示最近 2000 行，共 {len(lines)} 行；完整日志见日志文件）…"]
+        if len(lines) > 2000
+        else []
     )
+    text = "\n".join([*prefix, *shown]) or "（暂无日志）"
+    body = ft.Container(
+        content=ft.Column(
+            [ft.Text(text, size=12, font_family="Consolas", selectable=True)],
+            scroll=ft.ScrollMode.AUTO,
+            tight=True,
+        )
+    )
+    dialog: AdaptiveDialog | None = None
+
+    def close(e=None):
+        if dialog is not None:
+            dialog.release()
+        page.pop_dialog()
+
+    def dismiss(_=None):
+        if dialog is not None:
+            dialog.release()
+
+    dialog = AdaptiveDialog(
+        modal=True,
+        variant=shad.DialogVariant.ALERT,
+        title=ft.Text(
+            f"执行日志（{len(lines)} 行）",
+            size=18,
+            weight=ft.FontWeight.BOLD,
+        ),
+        content=body,
+        actions=[btn("关闭", close)],
+        on_dismiss=dismiss,
+    )
+    dialog.fit_content(
+        page,
+        lambda width, height: fit_dialog_size(
+            desired_width=960,
+            desired_height=560,
+            window_width=width,
+            window_height=height,
+            min_width=420,
+            min_height=260,
+        ),
+    )
+    page.show_dialog(dialog)
 
 
 @ft.component
@@ -158,32 +217,51 @@ def TestView():
                     )
                     for i, t in enumerate(run.tasks)
                 ],
-                height=280,
             )
         )
-        content.append(ft.Text("执行日志", size=16, weight=ft.FontWeight.BOLD))
-        log_lines = run.logs or ["（暂无日志）"]
-        max_lines = 500  # 只渲染最近 500 行，避免长日志拖慢界面
-        if len(log_lines) > max_lines:
-            log_lines = [
-                f"…（仅显示最近 {max_lines} 行，共 {len(log_lines)} 行）…",
-                *log_lines[-max_lines:],
+        log_lines = run.logs or []
+        preview_limit = 20
+        if len(log_lines) > preview_limit:
+            preview_lines = [
+                f"…（仅显示最近 {preview_limit} 行，共 {len(log_lines)} 行）…",
+                *log_lines[-preview_limit:],
             ]
+        else:
+            preview_lines = log_lines or ["（暂无日志）"]
+        content.append(
+            ft.Row(
+                [
+                    ft.Text(
+                        "执行日志",
+                        size=16,
+                        weight=ft.FontWeight.BOLD,
+                        expand=True,
+                    ),
+                    btn(
+                        "查看完整日志",
+                        lambda e, lines=list(log_lines): _open_logs_dialog(
+                            ft.context.page, lines
+                        ),
+                        disabled=not log_lines,
+                    ),
+                ],
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        )
         content.append(
             shad.Card(
                 content=ft.Column(
                     [
                         ft.Text(
-                            "\n".join(log_lines),
+                            "\n".join(preview_lines),
                             size=12,
                             font_family="Consolas",
                             selectable=True,
                         )
                     ],
-                    scroll=ft.ScrollMode.AUTO,
-                    auto_scroll=True,
+                    spacing=0,
+                    tight=True,
                 ),
-                height=320,
                 padding=10,
             )
         )

@@ -734,6 +734,23 @@ def _task_selection_ui(
             )
         )
 
+    # 内容不足一屏时不启用内层滚动，避免内层滚动区吞掉页面鼠标滚轮；
+    # 只有内容确实超过面板高度时才开启内部滚动。
+    available_overflow = (
+        len(available_cards) * 100
+        + max(0, len(available_cards) - 1) * 8
+        + 50
+        > height
+    )
+    selected_estimate = max(0, total - 1) * 8 + 50
+    for entry_id in draft.task_entry_ids[: len(draft.task_ids)]:
+        selected_estimate += 85
+        if draft.needs_failure_action(entry_id):
+            selected_estimate += 65
+            if draft.failure_action(entry_id) == FailureAction.CASES:
+                selected_estimate += 45
+    selected_overflow = bool(total) and selected_estimate > height
+
     available_panel = shad.Card(
         content=ft.Column(
             [
@@ -751,7 +768,9 @@ def _task_selection_ui(
                 ft.Column(
                     available_cards,
                     spacing=8,
-                    scroll=ft.ScrollMode.AUTO,
+                    scroll=(
+                        ft.ScrollMode.AUTO if available_overflow else None
+                    ),
                     expand=True,
                 ),
             ],
@@ -779,7 +798,9 @@ def _task_selection_ui(
                 ft.Column(
                     selected_cards,
                     spacing=8,
-                    scroll=ft.ScrollMode.AUTO,
+                    scroll=(
+                        ft.ScrollMode.AUTO if selected_overflow else None
+                    ),
                     expand=True,
                 ),
             ],
@@ -1004,9 +1025,8 @@ def _plan_form(
                     notify_rows
                     or [ft.Text("暂无通知渠道，请先在通知页创建", color=ft.Colors.GREY)],
                     spacing=4,
-                    scroll=ft.ScrollMode.AUTO,
+                    tight=True,
                 ),
-                height=120,
                 padding=10,
             ),
             *(

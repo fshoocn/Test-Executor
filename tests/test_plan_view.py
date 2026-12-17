@@ -157,6 +157,31 @@ def test_task_selection_shows_case_gate_summary_and_config_button():
     assert opened == [a.id]
 
 
+def test_task_selection_short_lists_do_not_nest_scroll():
+    """任务选择面板内容未溢出时不启用内层滚动，鼠标滚轮交给页面滚动。"""
+    task = Task(name="A")
+    draft = TestPlan(task_ids=[task.id])
+    cb, _ = _case_gate_cb()
+
+    layout = plan_view._task_selection_ui(draft, [task], cb)
+
+    available_cards = layout.panels[0].content.content.controls[1]
+    selected_cards = layout.panels[1].content.content.controls[1]
+    assert available_cards.scroll is None
+    assert selected_cards.scroll is None
+
+
+def test_task_selection_long_lists_enable_inner_scroll():
+    """任务较多、内容超出面板时才启用内层滚动。"""
+    tasks = [Task(name=f"T{i}") for i in range(6)]
+    cb, _ = _case_gate_cb()
+
+    layout = plan_view._task_selection_ui(TestPlan(), tasks, cb)
+
+    available_cards = layout.panels[0].content.content.controls[1]
+    assert available_cards.scroll is not None
+
+
 def test_task_selection_default_failure_action_continues():
     """计划编辑中新加入任务的默认失败处理为“失败不影响后续任务”。"""
     a = Task(name="A")
