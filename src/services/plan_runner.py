@@ -153,15 +153,24 @@ def start_plan_run(plan: TestPlan, all_tasks: list[Task]) -> PlanRun:
     with _start_lock:
         if run_store.is_running():
             raise RuntimeError("已有计划正在执行，请等待完成后再发起")
+        plan.sync_task_entry_ids()
         by_id = {t.id: t for t in all_tasks}
         ordered: list[Task | None] = [by_id.get(tid) for tid in plan.task_ids]
+        occurrences = plan_service.task_occurrence_info(plan.task_ids)
         run = PlanRun(
             plan_name=plan.name,
             started_at=datetime.now().isoformat(timespec="seconds"),
             status=RunStatus.RUNNING,
             tasks=[
-                TaskResult(name=task.name if task is not None else f"<缺失任务 {tid}>")
-                for tid, task in zip(plan.task_ids, ordered, strict=True)
+                TaskResult(
+                    name=plan_service.entry_display_name(
+                        task.name if task is not None else f"<缺失任务 {tid}>",
+                        occurrence,
+                    )
+                )
+                for tid, task, occurrence in zip(
+                    plan.task_ids, ordered, occurrences, strict=True
+                )
             ],
         )
         run_control.reset()
@@ -205,6 +214,7 @@ def _execute(run: PlanRun, plan: TestPlan, ordered: list[Task | None]) -> None:
 def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log) -> None:
     """顺序编排主体（由 :func:`_execute` 包裹异常与收尾）。"""
 
+    plan.sync_task_entry_ids()
     log(f"开始执行计划「{plan.name}」，执行ID：{run.run_id}，共 {len(ordered)} 个任务")
     if plan.has_notify_mode(NotificationMode.PLAN_START):
         try:
@@ -221,6 +231,7 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
     cancelled = False
     for idx, task in enumerate(ordered):
         result = run.tasks[idx]
+        entry_id = plan.task_entry_ids[idx]
         if not cancelled and run_control.is_cancelled():
             cancelled = True
         if cancelled:
@@ -236,8 +247,8 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
             continue
 
         if task is None:
-            action = plan.failure_action(plan.task_ids[idx])
-            policy_text = _failure_policy_text(plan, plan.task_ids[idx], action)
+            action = plan.failure_action(entry_id)
+            policy_text = _failure_policy_text(plan, entry_id, action)
             result.status = RunStatus.FAILED
             result.message = "任务不存在（可能已被删除）"
             log(f"!! 计划引用的任务 [{result.name}] 不存在（可能已被删除），标记为失败")
@@ -249,18 +260,18 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
                 log(f"任务 [{result.name}] 失败且策略为“{policy_text}”，跳过剩余任务")
             continue
 
-        action = plan.failure_action(task.id)
-        policy_text = _failure_policy_text(plan, task.id, action)
+        action = plan.failure_action(entry_id)
+        policy_text = _failure_policy_text(plan, entry_id, action)
         result.status = RunStatus.RUNNING
         run_store.touch(run)
-        log(f"—— 任务 [{task.name}] 开始（失败处理：{policy_text}）")
+        log(f"—— 任务 [{result.name}] 开始（失败处理：{policy_text}）")
 
-        params = plan_service.task_run_params(plan, task)
+        params = plan_service.task_run_params(plan, task, entry_id)
         started = time.time()
         try:
             res = _execute_task(task, params, log)
         except Exception as ex:  # 任务执行异常不中断整个计划流程
-            logger.exception("任务 [%s] 执行异常", task.name)
+            logger.exception("任务 [%s] 执行异常", result.name)
             res = ExecResult(ok=False, message=f"{type(ex).__name__}: {ex}")
             log(f"任务执行异常：{res.message}")
 
@@ -287,7 +298,7 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
             result.status = RunStatus.FAILED
         status_text = {RunStatus.PASSED: "通过", RunStatus.STOPPED: "已停止"}.get(result.status, "失败")
         log(
-            f"—— 任务 [{task.name}] 结束：{status_text}"
+            f"—— 任务 [{result.name}] 结束：{status_text}"
             f"（用例 通过{res.passed} / 失败{res.failed} / 共{res.total}，耗时 {result.duration}s）"
         )
         if res.report_path:
@@ -310,18 +321,18 @@ def _execute_inner(run: PlanRun, plan: TestPlan, ordered: list[Task | None], log
 
         if run_control.is_cancelled():
             cancelled = True
-            log(f"任务 [{task.name}] 被用户取消，跳过剩余任务")
+            log(f"任务 [{result.name}] 被用户取消，跳过剩余任务")
         elif action == FailureAction.STOP and not res.ok:
             aborted = True
-            log(f"任务 [{task.name}] 失败且策略为“{policy_text}”，跳过剩余任务")
+            log(f"任务 [{result.name}] 失败且策略为“{policy_text}”，跳过剩余任务")
         elif action == FailureAction.CASES:
-            gate_met, gate_desc = _case_gate_met(plan.case_gate(task.id), res)
+            gate_met, gate_desc = _case_gate_met(plan.case_gate(entry_id), res)
             if gate_met:
                 if not res.ok:
-                    log(f"任务 [{task.name}] 未全部通过，但{gate_desc}，继续后续任务")
+                    log(f"任务 [{result.name}] 未全部通过，但{gate_desc}，继续后续任务")
             else:
                 aborted = True
-                log(f"任务 [{task.name}] {gate_desc}，跳过剩余任务")
+                log(f"任务 [{result.name}] {gate_desc}，跳过剩余任务")
 
     statuses = [t.status for t in run.tasks]
     if cancelled or run_control.is_cancelled():

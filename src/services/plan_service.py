@@ -5,8 +5,9 @@
 设置（单任务参数区默认填入各自默认值）。各任务默认值一致的参数默认加入
 批量值；默认值不一致的不自动加入，由各任务单独设置或使用默认值。
 
-取值优先级：单任务覆盖 > 计划批量值（留空沿用默认值） > 任务默认值。
-任务按稳定 id 引用，改名不影响计划。
+取值优先级：本次执行覆盖 > 计划批量值（留空沿用默认值） > 任务默认值。
+任务按稳定 id 引用，改名不影响计划；同一任务可多次加入计划，每次执行使用
+独立的执行实例 id（``plan.task_entry_ids``）关联失败处理、判定用例与参数覆盖。
 """
 
 from __future__ import annotations
@@ -14,16 +15,112 @@ from __future__ import annotations
 from dataclasses import replace
 
 from models import ParamKind, ParamSource, Task, TaskParam, TestPlan
+from models.ids import new_id
+
+
+def plan_entries(
+    plan: TestPlan, all_tasks: list[Task]
+) -> list[tuple[str, Task | None]]:
+    """按执行顺序返回（执行实例 id, 任务）；任务缺失时任务为 None。"""
+    plan.sync_task_entry_ids()
+    by_id = {task.id: task for task in all_tasks}
+    return [
+        (entry_id, by_id.get(task_id))
+        for task_id, entry_id in zip(plan.task_ids, plan.task_entry_ids, strict=True)
+    ]
 
 
 def plan_tasks(plan: TestPlan, all_tasks: list[Task]) -> list[Task]:
-    """按计划中的执行顺序返回任务，不按任务列表的存储顺序。"""
-    by_id = {task.id: task for task in all_tasks}
-    return [by_id[tid] for tid in plan.task_ids if tid in by_id]
+    """按计划中的执行顺序返回任务（同一任务多次添加时重复出现）。"""
+    return [task for _, task in plan_entries(plan, all_tasks) if task is not None]
+
+
+def task_occurrence_info(task_ids: list[str]) -> list[tuple[int, int]]:
+    """按执行顺序返回每项的（同任务第几次, 同任务总次数），均从 1 开始。"""
+    totals: dict[str, int] = {}
+    for task_id in task_ids:
+        totals[task_id] = totals.get(task_id, 0) + 1
+    seen: dict[str, int] = {}
+    result: list[tuple[int, int]] = []
+    for task_id in task_ids:
+        seen[task_id] = seen.get(task_id, 0) + 1
+        result.append((seen[task_id], totals[task_id]))
+    return result
+
+
+def entry_display_name(name: str, occurrence: tuple[int, int]) -> str:
+    """同一任务多次执行时在名称后标注第几次执行，便于区分各次执行。"""
+    index, total = occurrence
+    if total <= 1:
+        return name
+    return f"{name}（第 {index} 次执行）"
+
+
+def add_task_entry(plan: TestPlan, task_id: str) -> tuple[TestPlan, str]:
+    """追加一次任务执行（同一任务可多次添加），返回（新计划, 本次执行实例 id）。"""
+    plan.sync_task_entry_ids()
+    entry_id = new_id()
+    while entry_id in plan.task_entry_ids:
+        entry_id = new_id()
+    return (
+        replace(
+            plan,
+            task_ids=[*plan.task_ids, task_id],
+            task_entry_ids=[*plan.task_entry_ids, entry_id],
+        ),
+        entry_id,
+    )
+
+
+def remove_task_entry(plan: TestPlan, entry_id: str) -> TestPlan:
+    """移除某一次任务执行及其单独设置，返回新计划（实例不存在时原样返回）。"""
+    plan.sync_task_entry_ids()
+    if entry_id not in plan.task_entry_ids:
+        return plan
+    task_ids = list(plan.task_ids)
+    entry_ids = list(plan.task_entry_ids)
+    index = entry_ids.index(entry_id)
+    task_ids.pop(index)
+    entry_ids.pop(index)
+    overrides = dict(plan.overrides)
+    overrides.pop(entry_id, None)
+    task_failure = dict(plan.task_failure)
+    task_failure.pop(entry_id, None)
+    task_case_gate = dict(plan.task_case_gate)
+    task_case_gate.pop(entry_id, None)
+    result = replace(
+        plan,
+        task_ids=task_ids,
+        task_entry_ids=entry_ids,
+        task_failure=task_failure,
+        task_case_gate=task_case_gate,
+        overrides=overrides,
+    )
+    result.task_failure = result.normalized_task_failure()
+    result.task_case_gate = result.normalized_task_case_gate()
+    return result
+
+
+def reorder_task_entries(plan: TestPlan, entry_ids: list[str]) -> TestPlan:
+    """按给定的执行实例 id 顺序重排任务（实例集合不一致时原样返回）。"""
+    plan.sync_task_entry_ids()
+    if (
+        len(entry_ids) != len(plan.task_entry_ids)
+        or set(entry_ids) != set(plan.task_entry_ids)
+    ):
+        return plan
+    if list(entry_ids) == plan.task_entry_ids:
+        return plan
+    task_by_entry = dict(zip(plan.task_entry_ids, plan.task_ids, strict=True))
+    return replace(
+        plan,
+        task_ids=[task_by_entry[entry_id] for entry_id in entry_ids],
+        task_entry_ids=list(entry_ids),
+    )
 
 
 def move_task_by_offset(task_ids: list[str], task_id: str, offset: int) -> list[str]:
-    """把任务在计划中上移或下移一个位置，越界时保持原顺序。"""
+    """把执行项上移或下移一个位置，越界时保持原顺序（传入执行实例 id 列表）。"""
     ids = list(task_ids)
     try:
         index = ids.index(task_id)
@@ -38,7 +135,7 @@ def move_task_by_offset(task_ids: list[str], task_id: str, offset: int) -> list[
 
 
 def move_task_to_target(task_ids: list[str], source: str, target: str) -> list[str]:
-    """拖拽排序：把 source 放到 target 当前位置（用于卡片间拖放）。"""
+    """拖拽排序：把 source 放到 target 当前位置（用于卡片间拖放，传入执行实例 id）。"""
     ids = list(task_ids)
     if source not in ids or target not in ids or source == target:
         return ids
@@ -61,10 +158,15 @@ def task_defaults(tasks: list[Task]) -> dict[tuple[str, str], TaskParam]:
 def default_value_groups(tasks: list[Task], key: tuple[str, str]) -> dict[str, list[str]]:
     """某参数在各任务的默认值分组：值 → 任务名列表（按任务顺序）。
 
-    空值也计入分组：``""`` 与 ``"x"`` 属于不同取值，不视为“一致”。
+    同一任务多次加入计划时只统计一次。空值也计入分组：``""`` 与 ``"x"``
+    属于不同取值，不视为“一致”。
     """
     groups: dict[str, list[str]] = {}
+    seen_tasks: set[str] = set()
     for task in tasks:
+        if task.id in seen_tasks:
+            continue
+        seen_tasks.add(task.id)
         for p in task.params:
             if p.name and p.key == key:
                 groups.setdefault(p.value, []).append(task.name)
@@ -112,8 +214,14 @@ def _initial_batch_value(default: TaskParam, shared: str = "") -> str:
 
 
 def _removed_param_ids(plan: TestPlan) -> set[str]:
-    """已移出批量值的参数：显式记录 + 兼容旧存档（被单任务覆盖过的参数）。"""
-    overridden = {pid for values in plan.overrides.values() for pid in values}
+    """已移出批量值的参数：显式记录 + 兼容旧存档（被单次执行覆盖过的参数）。"""
+    valid_entries = set(plan.task_entry_ids)
+    overridden = {
+        pid
+        for entry_id, values in plan.overrides.items()
+        if entry_id in valid_entries
+        for pid in values
+    }
     return set(plan.removed_param_ids) | overridden
 
 
@@ -134,6 +242,7 @@ def batch_params(
       （值即当时的共同默认值）的参数若因任务变化而默认值不一致，会自动
       退出批量值，改为各任务单独设置；用户显式填写过的值始终保留。
     """
+    plan.sync_task_entry_ids()
     defaults = task_defaults(tasks)
     removed = _removed_param_ids(plan)
     stored = {p.key: p.value for p in plan.params if p.name}
@@ -211,14 +320,27 @@ def add_batch_param(plan: TestPlan, key: tuple[str, str], tasks: list[Task]) -> 
     return replace(plan, params=params, overrides=overrides, removed_param_ids=removed)
 
 
-def task_run_params(plan: TestPlan, task: Task) -> list[TaskParam]:
-    """单个任务实际执行的参数，按优先级取值：
+def _first_entry_id(plan: TestPlan, task_id: str) -> str:
+    """任务在计划中第一次执行的实例 id；不存在时回退任务 id。"""
+    plan.sync_task_entry_ids()
+    for tid, entry_id in zip(plan.task_ids, plan.task_entry_ids, strict=True):
+        if tid == task_id:
+            return entry_id
+    return task_id
 
-    单任务覆盖 > 计划批量值（留空沿用默认值） > 任务默认值。
-    不在批量值中的参数由各任务单独设置（单任务参数区，默认即任务默认值）。
+
+def task_run_params(
+    plan: TestPlan, task: Task, entry_id: str | None = None
+) -> list[TaskParam]:
+    """某次任务执行实际使用的参数，按优先级取值：
+
+    本次执行覆盖 > 计划批量值（留空沿用默认值） > 任务默认值。
+    不在批量值中的参数由各任务单独设置（单次执行参数区，默认即任务默认值）。
+    不指定 ``entry_id`` 时使用该任务在计划中的第一次执行。
     """
+    entry_key = entry_id if entry_id is not None else _first_entry_id(plan, task.id)
     batch = {p.key: p.value for p in plan.params if p.name}
-    overrides = plan.overrides.get(task.id, {})
+    overrides = plan.overrides.get(entry_key, {})
     result = []
     for key, default in task_defaults([task]).items():
         override = overrides.get(param_id(default), "")

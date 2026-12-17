@@ -1,6 +1,7 @@
 """计划执行器的测试：失败处理策略、缺失任务、取消、pytest 真实执行、结果模型。"""
 
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -117,6 +118,60 @@ def test_continue_policy_runs_all(tmp_path, monkeypatch):
         RunStatus.PASSED,
     ]
     assert run.status == RunStatus.FAILED  # 含失败任务
+
+
+def test_same_task_runs_multiple_times_with_own_params(tmp_path, monkeypatch):
+    """同一任务多次加入计划时按执行实例分别传参，每次执行各产出一条结果。"""
+    _fresh_store(tmp_path, monkeypatch)
+    calls = []
+
+    def fake(task, params, log):
+        calls.append({p.name: p.value for p in params})
+        return ExecResult(ok=True, passed=1, failed=0, total=1)
+
+    a = Task(name="A", params=[TaskParam(name="URL", value="http://default")])
+    b = Task(name="B", params=[TaskParam(name="URL", value="http://default")])
+    plan = TestPlan(name="P", task_ids=[a.id, b.id, a.id])
+    first_a, _, second_a = plan.task_entry_ids
+    plan = replace(
+        plan,
+        params=[TaskParam(name="URL", value="http://batch")],
+        overrides={
+            first_a: {"env:URL": "http://first"},
+            second_a: {"env:URL": "http://second"},
+        },
+    )
+
+    run = _run_sync(plan, [a, b], monkeypatch, fake)
+
+    assert calls == [
+        {"URL": "http://first"},
+        {"URL": "http://batch"},
+        {"URL": "http://second"},
+    ]
+    assert len(run.tasks) == 3
+    assert [t.status for t in run.tasks] == [RunStatus.PASSED] * 3
+    assert run.status == RunStatus.PASSED
+
+
+def test_duplicate_task_entries_have_independent_failure_actions(tmp_path, monkeypatch):
+    """同一任务的多次执行按执行实例独立应用失败处理策略。"""
+    _fresh_store(tmp_path, monkeypatch)
+    calls = []
+
+    def fake(task, params, log):
+        calls.append(task.name)
+        return ExecResult(ok=False, passed=0, failed=1, total=1)
+
+    task = Task(name="A")
+    plan = TestPlan(name="P", task_ids=[task.id, task.id])
+    first, _ = plan.task_entry_ids
+    plan = replace(plan, task_failure={first: FailureAction.CONTINUE})
+
+    run = _run_sync(plan, [task], monkeypatch, fake)
+
+    assert calls == ["A", "A"]  # 第一次失败后继续执行第二次
+    assert [t.status for t in run.tasks] == [RunStatus.FAILED, RunStatus.FAILED]
 
 
 def _run_case_gate(tmp_path, monkeypatch, *, rule, case_keys, case_results, ok=False):

@@ -2,6 +2,8 @@
 
 from dataclasses import replace
 
+import flet_shadcn_ui as shad
+
 from models import (
     CaseGate,
     CasePassRule,
@@ -269,6 +271,122 @@ def test_plan_tasks_follow_execution_order_and_reorder_helpers():
     ]
 
 
+def test_same_task_can_be_added_multiple_times_with_distinct_entry_ids():
+    """同一任务可多次加入计划：task_ids 保留重复项，每次执行有独立实例 id。"""
+    task = Task(name="A", params=[TaskParam(name="URL", value="http://default")])
+    plan = TestPlan(task_ids=[task.id, task.id])
+
+    assert plan.task_ids == [task.id, task.id]
+    assert len(plan.task_entry_ids) == 2
+    assert len(set(plan.task_entry_ids)) == 2
+    assert [t.name for t in plan_service.plan_tasks(plan, [task])] == ["A", "A"]
+    assert TestPlan.from_dict(plan.to_dict()) == plan
+
+
+def test_entry_add_remove_and_reorder_with_duplicate_tasks():
+    """按执行实例增删与排序：重复任务的各次执行可独立移动/移除。"""
+    a = Task(name="A")
+    b = Task(name="B")
+    plan = TestPlan()
+    plan, a1 = plan_service.add_task_entry(plan, a.id)
+    plan, b1 = plan_service.add_task_entry(plan, b.id)
+    plan, a2 = plan_service.add_task_entry(plan, a.id)
+
+    assert plan.task_ids == [a.id, b.id, a.id]
+    assert plan.task_entry_ids == [a1, b1, a2]
+
+    # 拖拽排序针对具体执行实例：把第二次 A 拖到第一次 A 的位置
+    ordered = plan_service.move_task_to_target(plan.task_entry_ids, a2, a1)
+    reordered = plan_service.reorder_task_entries(plan, ordered)
+    assert reordered.task_ids == [a.id, a.id, b.id]
+    assert reordered.task_entry_ids == [a2, a1, b1]
+
+    # 上移/下移同样针对执行实例，不会误移动同任务的另一个执行项
+    assert plan_service.move_task_by_offset(plan.task_entry_ids, a2, -1) == [
+        a1,
+        a2,
+        b1,
+    ]
+
+    # 移除其中一次执行不影响同任务的另一次执行及其单独设置
+    with_overrides = replace(
+        plan,
+        overrides={a1: {"env:URL": "http://1"}, a2: {"env:URL": "http://2"}},
+    )
+    removed = plan_service.remove_task_entry(with_overrides, a2)
+    assert removed.task_ids == [a.id, b.id]
+    assert removed.task_entry_ids == [a1, b1]
+    assert removed.overrides == {a1: {"env:URL": "http://1"}}
+
+
+def test_same_task_occurrences_use_independent_run_params():
+    """同一任务多次执行时可分别指定不同的参数值。"""
+    task = Task(
+        name="A",
+        params=[
+            TaskParam(name="URL", value="http://default"),
+            TaskParam(name="USER", value="admin"),
+        ],
+    )
+    plan = TestPlan(
+        task_ids=[task.id, task.id],
+        params=[TaskParam(name="USER", value="shared")],
+    )
+    first, second = plan.task_entry_ids
+    plan.overrides = {
+        first: {"env:URL": "http://first"},
+        second: {"env:URL": "http://second"},
+    }
+
+    first_params = {
+        p.name: p.value for p in plan_service.task_run_params(plan, task, first)
+    }
+    second_params = {
+        p.name: p.value for p in plan_service.task_run_params(plan, task, second)
+    }
+    assert first_params == {"URL": "http://first", "USER": "shared"}
+    assert second_params == {"URL": "http://second", "USER": "shared"}
+    # 不指定执行实例时使用该任务在计划中的第一次执行
+    assert {
+        p.name: p.value for p in plan_service.task_run_params(plan, task)
+    }["URL"] == "http://first"
+
+
+def test_duplicate_task_drop_removes_all_occurrences_and_settings():
+    """删除任务时清理该任务的全部执行项及其参数覆盖/失败处理。"""
+    a = Task(name="A")
+    b = Task(name="B")
+    c = Task(name="C")
+    plan = TestPlan(task_ids=[a.id, b.id, a.id, c.id])
+    a1, b1, a2, c1 = plan.task_entry_ids
+    plan = replace(
+        plan,
+        task_failure={a1: FailureAction.CONTINUE, a2: FailureAction.CONTINUE},
+        overrides={
+            a1: {"env:X": "1"},
+            a2: {"env:X": "2"},
+        },
+    )
+
+    assert plan.drop_task(a.id)
+    assert plan.task_ids == [b.id, c.id]
+    assert plan.task_entry_ids == [b1, c1]
+    assert plan.task_failure == {}
+    assert plan.overrides == {}
+
+
+def test_duplicate_task_not_counted_twice_in_default_summary():
+    """默认值摘要按任务去重，同一任务多次添加不重复列出。"""
+    a = Task(name="A", params=[TaskParam(name="URL", value="http://a")])
+    b = Task(name="B", params=[TaskParam(name="URL", value="http://b")])
+    plan = TestPlan(task_ids=[a.id, b.id, a.id])
+    summary = plan_service.default_summary(
+        plan_service.plan_tasks(plan, [a, b]), ("env", "URL")
+    )
+    assert summary.count("A=") == 1
+    assert summary.count("B=") == 1
+
+
 def test_notification_templates_visible_only_with_selected_channels():
     """未配置渠道或计划未勾选渠道时，不显示通知模板配置。"""
     from models import NotificationChannel
@@ -310,7 +428,7 @@ def test_template_help_lists_run_id_syntax_and_fixed_loop():
 
 
 def test_plan_task_selector_keeps_available_tasks_visible():
-    """任务选择面板必须保留固定高度和可滚动任务卡片，不因布局 collapse。"""
+    """任务选择面板使用可拖拽分栏，两个列表随容器拉伸并可滚动。"""
     from views.plan_view import _task_selection_ui
 
     draft = TestPlan()
@@ -323,15 +441,35 @@ def test_plan_task_selector_keeps_available_tasks_visible():
     }
     layout = _task_selection_ui(draft, tasks, cb)
 
+    assert isinstance(layout, shad.ResizablePanelGroup)
     assert layout.height == 300
-    assert len(layout.controls) == 2
-    assert all(panel.height == 300 for panel in layout.controls)
+    assert len(layout.panels) == 2
+    assert [panel.default_size for panel in layout.panels] == [0.5, 0.5]
+    assert all(
+        panel.min_size == 0.2 and panel.max_size == 0.8
+        for panel in layout.panels
+    )
 
-    available_panel = layout.controls[0]
+    available_panel = layout.panels[0].content
+    assert isinstance(available_panel, shad.Card)
+    assert available_panel.height == 300
     available_column = available_panel.content
     available_cards = available_column.controls[1]
-    assert available_cards.height == 244
+    assert available_cards.expand is True
+    assert available_cards.height is None
     assert len(available_cards.controls) == 2
+
+    selected_panel = layout.panels[1].content
+    assert isinstance(selected_panel, shad.Card)
+    assert selected_panel.height == 300
+    selected_cards = selected_panel.content.controls[1]
+    assert selected_cards.expand is True
+    assert selected_cards.height is None
+
+    # 容器高度变化时，两个列表框同步跟随
+    taller = _task_selection_ui(draft, tasks, cb, height=420)
+    assert taller.height == 420
+    assert all(panel.content.height == 420 for panel in taller.panels)
 
 
 def test_plan_value_overrides_task_default_and_keeps_kind():

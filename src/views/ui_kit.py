@@ -74,11 +74,160 @@ def field_label(text, color=None) -> ft.Text:
     )
 
 
-def Select(*, label=None, error_text=None, **kwargs):
-    """Shadcn Select 包装：字段标签统一使用 field_label 字号/字重。"""
-    if isinstance(label, str):
-        label = field_label(label, ft.Colors.RED if error_text else None)
-    return shad.Select(label=label, error_text=error_text, **kwargs)
+def _dropdown_option(option) -> ft.DropdownOption:
+    """把 SelectOption 转为 Flet DropdownOption。"""
+    if isinstance(option, dict):
+        raw_value = option.get("value", option.get("key"))
+        text = option.get("text")
+    else:
+        raw_value = getattr(option, "value", getattr(option, "key", None))
+        text = getattr(option, "text", None)
+    if raw_value is None:
+        raw_value = text or ""
+    if text is None:
+        text = raw_value
+    return ft.DropdownOption(key=str(raw_value), text=str(text))
+
+
+class Select(ft.Column):
+    """下拉选择框（与输入框一致的 1px 灰色细边框）。
+
+    基于 Flet Dropdown 实现，避免 Shadcn Select 聚焦时的黑色外圈；
+    保持与页面使用的下拉框接口一致（label/value/options/placeholder 等）。
+    """
+
+    def __init__(
+        self,
+        *,
+        label=None,
+        value=None,
+        options=None,
+        placeholder=None,
+        error_text=None,
+        on_change=None,
+        data=None,
+        expand=None,
+        width=None,
+        disabled=False,
+        **kwargs,
+    ):
+        self._label = (
+            field_label(label, ft.Colors.RED if error_text else None)
+            if isinstance(label, str)
+            else label
+        )
+        self._options = list(options or [])
+        self._placeholder = placeholder
+        self._error_text = error_text
+        self._on_change = on_change
+        self._disabled = disabled
+        normal_border = ft.Colors.RED if error_text else ft.Colors.GREY_300
+        focused_border = ft.Colors.RED if error_text else ft.Colors.GREY_500
+        self._field = ft.Dropdown(
+            value=value,
+            options=[_dropdown_option(option) for option in self._options],
+            width=width,
+            expand=expand if expand else None,
+            hint_text=str(placeholder) if placeholder is not None else None,
+            hint_style=ft.TextStyle(
+                font_family=APP_FONT_FAMILY,
+                size=14,
+                color=ft.Colors.GREY_400,
+            ),
+            text_style=ft.TextStyle(
+                font_family=APP_FONT_FAMILY,
+                size=14,
+                color=ft.Colors.ON_SURFACE,
+            ),
+            text_size=14,
+            on_select=on_change,
+            data=data,
+            disabled=disabled,
+            border={
+                ft.ControlState.DEFAULT: ft.OutlineInputBorder(
+                    side=ft.BorderSide(1, normal_border),
+                    border_radius=6,
+                ),
+                ft.ControlState.FOCUSED: ft.OutlineInputBorder(
+                    side=ft.BorderSide(1, focused_border),
+                    border_radius=6,
+                ),
+                ft.ControlState.DISABLED: ft.OutlineInputBorder(
+                    side=ft.BorderSide(1, ft.Colors.GREY_200),
+                    border_radius=6,
+                ),
+            },
+            filled=True,
+            fill_color=ft.Colors.WHITE,
+            bgcolor=ft.Colors.WHITE,
+            hover_color=ft.Colors.WHITE,
+            dense=True,
+            height=38,
+            content_padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+            **kwargs,
+        )
+        controls: list[ft.Control] = []
+        if self._label is not None:
+            controls.append(self._label)
+        controls.append(self._field)
+        if error_text:
+            controls.append(font_text(error_text, size=12, color=ft.Colors.RED))
+        column_kwargs = {
+            "spacing": 4,
+            "tight": True,
+            "horizontal_alignment": ft.CrossAxisAlignment.STRETCH,
+            "data": data,
+            "disabled": disabled,
+        }
+        if expand is not None:
+            column_kwargs["expand"] = expand
+        if width is not None:
+            column_kwargs["width"] = width
+        super().__init__(controls=controls, **column_kwargs)
+
+    @property
+    def label(self):
+        return self._label
+
+    @property
+    def value(self):
+        return self._field.value
+
+    @value.setter
+    def value(self, value) -> None:
+        self._field.value = value
+
+    @property
+    def options(self):
+        return self._options
+
+    @property
+    def placeholder(self):
+        return self._placeholder
+
+    @property
+    def error_text(self):
+        return self._error_text
+
+    @property
+    def disabled(self):
+        return self._disabled
+
+    @disabled.setter
+    def disabled(self, value) -> None:
+        self._disabled = bool(value)
+        if hasattr(self, "_field"):
+            self._field.disabled = bool(value)
+
+    @property
+    def on_change(self):
+        return self._on_change
+
+    @on_change.setter
+    def on_change(self, callback) -> None:
+        self._on_change = callback
+        if hasattr(self, "_field"):
+            self._field.on_select = callback
 
 
 def Button(content=None, *args, **kwargs):

@@ -45,6 +45,34 @@ def test_btn_maps_to_shadcn_button_variants():
     assert disabled.disabled is True
 
 
+def test_select_uses_input_style_grey_borders():
+    """下拉框使用与输入框一致的 1px 灰色边框（聚焦为灰色细线，非黑色外圈）。"""
+    select = ui_kit.Select(
+        label="脚本",
+        value="0",
+        options=[shad.SelectOption(value="0", text="脚本A")],
+        placeholder="请选择脚本",
+        data="script",
+        expand=True,
+        disabled=True,
+    )
+
+    assert type(select).__name__ == "Select"
+    assert select.label.value == "脚本"
+    assert select.value == "0"
+    assert [option.value for option in select.options] == ["0"]
+    assert select.placeholder == "请选择脚本"
+    assert select.data == "script"
+    assert select.disabled is True
+    assert select.expand is True
+
+    border = select._field.border
+    assert border[ft.ControlState.DEFAULT].side.width == 1
+    assert border[ft.ControlState.DEFAULT].side.color == ft.Colors.GREY_300
+    assert border[ft.ControlState.FOCUSED].side.width == 1
+    assert border[ft.ControlState.FOCUSED].side.color == ft.Colors.GREY_500
+
+
 def test_estimate_dialog_width_uses_longest_content_text():
     """宽度按最长文本估算：短内容取下限，长内容增大并封顶。"""
     assert ui_kit.estimate_dialog_width(["short"], min_width=400) == 400

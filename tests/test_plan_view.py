@@ -1,6 +1,7 @@
 """计划编辑表单的参数区测试：批量值成员可增删，非批量值参数默认填入默认值。"""
 
 from collections import defaultdict
+from dataclasses import replace
 from types import SimpleNamespace
 
 from models import (
@@ -84,6 +85,8 @@ def _walk(node):
     content = getattr(node, "content", None)
     if content is not None:
         yield from _walk(content)
+    for panel in getattr(node, "panels", None) or []:
+        yield from _walk(panel)
     for child in getattr(node, "controls", None) or []:
         yield from _walk(child)
 
@@ -148,6 +151,96 @@ def test_task_selection_shows_case_gate_summary_and_config_button():
     )
     config_button.on_click(None)
     assert opened == [a.id]
+
+
+def test_task_selection_allows_repeated_add_and_entry_level_ordering():
+    """同一任务可多次添加：每次执行独立成卡片，可单独排序和移除。"""
+    task = Task(name="A", description="任务A", script_name="smoke")
+    draft = TestPlan(task_ids=[task.id, task.id])
+    first_entry, second_entry = draft.task_entry_ids
+    added, moved, removed = [], [], []
+    cb = {
+        "task_add": added.append,
+        "task_remove": removed.append,
+        "task_move": lambda entry_id, offset: moved.append((entry_id, offset)),
+        "task_drop": lambda source, target: None,
+        "task_failure": lambda e: None,
+        "open_case_gate": lambda entry_id: None,
+    }
+
+    layout = plan_view._task_selection_ui(draft, [task], cb)
+    controls = list(_walk(layout))
+
+    add_button = next(
+        c
+        for c in controls
+        if type(c).__name__ == "Button"
+        and _label_text(getattr(c, "content", None)) == "添加"
+    )
+    add_button.on_click(None)
+    assert added == [task.id]
+
+    texts = []
+    for c in controls:
+        value = getattr(c, "value", None)
+        if isinstance(value, str):
+            texts.append(value)
+        content = getattr(c, "content", None)
+        if isinstance(content, str):
+            texts.append(content)
+    assert any("第 1 次执行" in text for text in texts)
+    assert any("第 2 次执行" in text for text in texts)
+    assert any("已添加 2 次" in text for text in texts)
+
+    draggables = [c for c in controls if type(c).__name__ == "Draggable"]
+    assert [d.data for d in draggables] == [first_entry, second_entry]
+
+    second_card_buttons = [
+        c for c in _walk(draggables[1]) if type(c).__name__ == "IconButton"
+    ]
+    second_card_buttons[0].on_click(None)  # 上移：作用于第二次执行
+    assert moved == [(second_entry, -1)]
+    second_card_buttons[2].on_click(None)  # 移除：只移除第二次执行
+    assert removed == [second_entry]
+
+
+def test_override_sections_are_separate_per_execution():
+    """同一任务多次执行时单次执行参数分组独立，可分别显示和设置不同值。"""
+    task = Task(name="A", params=[TaskParam(name="URL", value="http://default")])
+    plan = TestPlan(task_ids=[task.id, task.id])
+    first_entry, second_entry = plan.task_entry_ids
+    plan = replace(
+        plan,
+        params=[TaskParam(name="URL", value="http://batch")],
+        overrides={
+            first_entry: {"env:URL": "http://first"},
+            second_entry: {"env:URL": "http://second"},
+        },
+    )
+    changes = []
+    cb = {
+        "override": lambda entry_id, pid, value: changes.append((entry_id, pid, value)),
+    }
+
+    accordion = plan_view._override_sections(plan, [task], cb)[0]
+
+    assert [item.value for item in accordion.items] == [first_entry, second_entry]
+    titles = [_label_text(item.title) for item in accordion.items]
+    assert titles[0].startswith("A（第 1 次执行）")
+    assert titles[1].startswith("A（第 2 次执行）")
+
+    first_input = accordion.items[0].content.controls[0].controls[1]
+    second_input = accordion.items[1].content.controls[0].controls[1]
+    assert first_input.value == "http://first"
+    assert second_input.value == "http://second"
+
+    second_field = next(
+        c
+        for c in _walk(accordion.items[1].content)
+        if type(c).__name__ == "TextField"
+    )
+    second_field.on_change(SimpleNamespace(control=SimpleNamespace(value="http://second-new")))
+    assert changes == [(second_entry, "env:URL", "http://second-new")]
 
 
 def test_task_selection_case_gate_disabled_for_task_without_cases():

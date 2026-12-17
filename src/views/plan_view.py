@@ -1,7 +1,9 @@
 """测试计划页面：新建/编辑/删除测试计划。一个计划包含多个测试任务。
 
+同一任务可多次添加到执行顺序中，每次执行拥有独立的执行实例 id，可分别
+设置参数值、失败处理与判定用例。
 执行参数分两层：批量值参数（用户选择的共享参数，同名只填一次、计划内
-共享，可增删——移出批量值则各任务单独设置或使用默认值）与单任务参数
+共享，可增删——移出批量值则各次执行单独设置或使用默认值）与单次执行参数
 （批量值参数默认沿用批量值、可单独覆盖；不在批量值中的参数视为已单独
 设置，默认填入任务默认值）。默认值一致的参数默认加入批量值。
 """
@@ -89,6 +91,11 @@ _COL_TASK_WIDTH = 200
 _COL_NOTIFY_WIDTH = 150
 _COL_PARAM_WIDTH = 160
 _COL_ACTION_WIDTH = 230
+
+# 计划编辑页任务选择区（左右两个列表）的高度范围与默认值
+_TASK_PANEL_HEIGHT = 300
+_MIN_TASK_PANEL_HEIGHT = 180
+_MAX_TASK_PANEL_HEIGHT = 800
 
 
 def _plan_param_row(i, p: TaskParam, summary: str, cb):
@@ -186,12 +193,12 @@ def _param_add_row(draft, plan_task_list, cb):
 
 
 def _override_row(
-    task_id: str, p: TaskParam, in_batch: bool, inherited: str, note: str, current: str, cb
+    entry_id: str, p: TaskParam, in_batch: bool, inherited: str, note: str, current: str, cb
 ):
-    """单任务参数的一行。
+    """单次执行参数的一行。
 
     批量值参数：留空/选择“沿用”则使用批量值（``note`` 标注实际来源）；
-    不在批量值中的参数视为已单独设置：直接填入本任务的值，默认填入任务
+    不在批量值中的参数视为已单独设置：直接填入本次执行的值，默认填入任务
     默认值（留空亦使用任务默认值）。
     """
     pid = plan_service.param_id(p)
@@ -204,7 +211,7 @@ def _override_row(
         tooltip=p.name,
     )
 
-    def on_change(e, t=task_id, pid=pid):
+    def on_change(e, t=entry_id, pid=pid):
         cb["override"](t, pid, e.control.value or "")
 
     flag_default = p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG
@@ -294,19 +301,26 @@ def _override_sections(
     open_tasks: list[str] | None = None,
     on_open_change=None,
 ):
-    """按任务分组的单任务参数区域（Shadcn Accordion）。
+    """按执行实例分组的单次执行参数区域（Shadcn Accordion）。
 
+    同一任务多次添加时每次执行单独分组，可分别设置不同参数值。
     批量值参数默认沿用批量值（可单独覆盖）；不在批量值中的参数视为已
     单独设置，默认填入任务默认值。
     """
-    plan_task_list = plan_service.plan_tasks(draft, tasks)
+    task_by_id = {task.id: task for task in tasks}
     batch = {p.key: p.value for p in draft.params if p.name}
+    occurrences = plan_service.task_occurrence_info(draft.task_ids)
     items: list[shad.AccordionItem] = []
-    for task in plan_task_list:
+    for entry_id, task_id, occurrence in zip(
+        draft.task_entry_ids, draft.task_ids, occurrences, strict=True
+    ):
+        task = task_by_id.get(task_id)
+        if task is None:
+            continue
         params = list(plan_service.task_defaults([task]).values())
         if not params:
             continue
-        current = draft.overrides.get(task.id, {})
+        current = draft.overrides.get(entry_id, {})
         rows = []
         covered = 0
         for p in params:
@@ -321,7 +335,7 @@ def _override_sections(
                 covered += 1  # 不在批量值中：视为已覆盖（默认填入任务默认值）
             rows.append(
                 _override_row(
-                    task.id,
+                    entry_id,
                     p,
                     in_batch,
                     inherited,
@@ -330,17 +344,18 @@ def _override_sections(
                     cb,
                 )
             )
+        label = plan_service.entry_display_name(task.name, occurrence)
         items.append(
             AccordionItem(
-                value=task.id,
-                title=f"{task.name}（已覆盖 {covered} / {len(params)} 项）",
+                value=entry_id,
+                title=f"{label}（已覆盖 {covered} / {len(params)} 项）",
                 content=ft.Column(rows, spacing=8),
             )
         )
     if not items:
         return [ft.Text("所选任务没有可单独覆盖的参数", color=ft.Colors.GREY)]
     item_values = {item.value for item in items}
-    value = [task_id for task_id in (open_tasks or []) if task_id in item_values]
+    value = [entry_id for entry_id in (open_tasks or []) if entry_id in item_values]
     return [
         shad.Accordion(
             multiple=True,
@@ -355,57 +370,69 @@ def _override_sections(
     ]
 
 
-def _task_selection_ui(draft, tasks, cb):
-    """测试任务选择：可选任务卡片 + 有序执行卡片（拖拽/上下箭头）。"""
+def _task_selection_ui(draft, tasks, cb, *, height: int = _TASK_PANEL_HEIGHT):
+    """测试任务选择：左右可拖拽分栏的可选任务卡片与有序执行卡片。"""
     task_by_id = {task.id: task for task in tasks}
 
     available_cards: list[ft.Control] = []
+    added_counts: dict[str, int] = {}
+    for task_id in draft.task_ids:
+        added_counts[task_id] = added_counts.get(task_id, 0) + 1
     for task in tasks:
-        selected = task.id in draft.task_ids
+        added_count = added_counts.get(task.id, 0)
+        available_controls: list[ft.Control] = [
+            ft.Column(
+                [
+                    ft.Text(
+                        task.name,
+                        size=14,
+                        weight=ft.FontWeight.BOLD,
+                        no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    ft.Text(
+                        task.description or "暂无描述",
+                        size=12,
+                        color=ft.Colors.GREY,
+                        no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    ft.Text(
+                        task.script_name or "未关联脚本",
+                        size=11,
+                        color=ft.Colors.GREY,
+                        no_wrap=True,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=2,
+                expand=True,
+                tight=True,
+            )
+        ]
+        if added_count:
+            available_controls.append(
+                shad.Badge(
+                    f"已添加 {added_count} 次",
+                    variant=shad.BadgeVariant.PRIMARY,
+                )
+            )
+        available_controls.append(
+            btn(
+                "添加",
+                lambda e, tid=task.id: cb["task_add"](tid),
+            )
+        )
         available_cards.append(
             shad.Card(
                 content=ft.Row(
-                    [
-                        Checkbox(
-                            value=selected,
-                            data=task.id,
-                            on_change=cb["task_toggle"],
-                        ),
-                        ft.Column(
-                            [
-                                ft.Text(
-                                    task.name,
-                                    size=14,
-                                    weight=ft.FontWeight.BOLD,
-                                    no_wrap=True,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                ),
-                                ft.Text(
-                                    task.description or "暂无描述",
-                                    size=12,
-                                    color=ft.Colors.GREY,
-                                    no_wrap=True,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                ),
-                                ft.Text(
-                                    task.script_name or "未关联脚本",
-                                    size=11,
-                                    color=ft.Colors.GREY,
-                                    no_wrap=True,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                ),
-                            ],
-                            spacing=2,
-                            expand=True,
-                            tight=True,
-                        ),
-                    ],
+                    available_controls,
                     spacing=8,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 bgcolor=(
                     ft.Colors.with_opacity(0.07, ft.Colors.BLUE)
-                    if selected
+                    if added_count
                     else None
                 ),
                 padding=10,
@@ -422,10 +449,14 @@ def _task_selection_ui(draft, tasks, cb):
 
     selected_cards: list[ft.Control] = []
     total = len(draft.task_ids)
-    for position, task_id in enumerate(draft.task_ids):
+    occurrences = plan_service.task_occurrence_info(draft.task_ids)
+    for position, (task_id, entry_id, occurrence) in enumerate(
+        zip(draft.task_ids, draft.task_entry_ids, occurrences, strict=True)
+    ):
         task = task_by_id.get(task_id)
         missing = task is None
-        name = f"<缺失任务 {task_id}>" if missing else task.name
+        base_name = f"<缺失任务 {task_id}>" if missing else task.name
+        name = plan_service.entry_display_name(base_name, occurrence)
         description = (
             "任务已不存在"
             if missing
@@ -444,7 +475,7 @@ def _task_selection_ui(draft, tasks, cb):
                 height=32,
                 color=ft.Colors.BLUE if can_move_up else ft.Colors.GREY_400,
                 disabled=not can_move_up,
-                on_click=lambda e, n=task_id: cb["task_move"](n, -1),
+                on_click=lambda e, n=entry_id: cb["task_move"](n, -1),
             )
         )
         can_move_down = position < total - 1
@@ -457,7 +488,19 @@ def _task_selection_ui(draft, tasks, cb):
                 height=32,
                 color=ft.Colors.BLUE if can_move_down else ft.Colors.GREY_400,
                 disabled=not can_move_down,
-                on_click=lambda e, n=task_id: cb["task_move"](n, 1),
+                on_click=lambda e, n=entry_id: cb["task_move"](n, 1),
+            )
+        )
+        move_controls.append(
+            shad.IconButton(
+                icon=shad.LucideIcons.TRASH_2,
+                variant=shad.ButtonVariant.OUTLINE,
+                icon_size=16,
+                width=32,
+                height=32,
+                color=ft.Colors.RED,
+                tooltip="移除本次执行",
+                on_click=lambda e, n=entry_id: cb["task_remove"](n),
             )
         )
 
@@ -501,20 +544,20 @@ def _task_selection_ui(draft, tasks, cb):
             ft.Row(move_controls, spacing=6, tight=True),
         ]
         gate_summary_bar = None
-        if draft.needs_failure_action(task_id):
-            action = draft.failure_action(task_id)
+        if draft.needs_failure_action(entry_id):
+            action = draft.failure_action(entry_id)
             card_controls.append(
                 Select(
                     label="失败处理",
                     value=action.value,
                     options=FAILURE_OPTIONS,
                     width=220,
-                    data=task_id,
+                    data=entry_id,
                     on_change=cb["task_failure"],
                 )
             )
             if action == FailureAction.CASES:
-                gate = draft.task_case_gate.get(task_id) or CaseGate()
+                gate = draft.task_case_gate.get(entry_id) or CaseGate()
                 rule_text = (
                     "所选用例任一通过"
                     if gate.rule == CasePassRule.ANY
@@ -550,7 +593,7 @@ def _task_selection_ui(draft, tasks, cb):
                         ),
                         btn(
                             "配置判定用例",
-                            lambda e, tid=task_id: cb["open_case_gate"](tid),
+                            lambda e, eid=entry_id: cb["open_case_gate"](eid),
                             disabled=not configurable,
                         ),
                     ],
@@ -581,13 +624,13 @@ def _task_selection_ui(draft, tasks, cb):
                 content=ft.DragTarget(
                     content=card,
                     group="plan-task-order",
-                    on_accept=lambda e, target=task_id: cb["task_drop"](
+                    on_accept=lambda e, target=entry_id: cb["task_drop"](
                         str(getattr(e.src, "data", "") or ""),
                         target,
                     ),
                 ),
                 group="plan-task-order",
-                data=task_id,
+                data=entry_id,
                 content_when_dragging=ft.Container(
                     height=58,
                     border=ft.Border.all(
@@ -606,7 +649,7 @@ def _task_selection_ui(draft, tasks, cb):
                 content=ft.Column(
                     [
                         ft.Text(
-                            "从左侧选择任务后，拖入此处的执行顺序",
+                            "从左侧添加任务后，可拖拽或使用箭头调整执行顺序",
                             color=ft.Colors.GREY,
                             text_align=ft.TextAlign.CENTER,
                         ),
@@ -638,14 +681,14 @@ def _task_selection_ui(draft, tasks, cb):
                     available_cards,
                     spacing=8,
                     scroll=ft.ScrollMode.AUTO,
-                    height=244,
+                    expand=True,
                 ),
             ],
             spacing=8,
+            expand=True,
         ),
-        height=300,
+        height=height,
         padding=10,
-        expand=True,
     )
 
     selected_panel = shad.Card(
@@ -666,21 +709,33 @@ def _task_selection_ui(draft, tasks, cb):
                     selected_cards,
                     spacing=8,
                     scroll=ft.ScrollMode.AUTO,
-                    height=244,
+                    expand=True,
                 ),
             ],
             spacing=8,
+            expand=True,
         ),
-        height=300,
+        height=height,
         padding=10,
-        expand=True,
     )
 
-    return ft.Row(
-        [available_panel, selected_panel],
-        spacing=12,
-        vertical_alignment=ft.CrossAxisAlignment.STRETCH,
-        height=300,
+    return shad.ResizablePanelGroup(
+        panels=[
+            shad.ResizablePanel(
+                default_size=0.5,
+                min_size=0.2,
+                max_size=0.8,
+                content=available_panel,
+            ),
+            shad.ResizablePanel(
+                default_size=0.5,
+                min_size=0.2,
+                max_size=0.8,
+                content=selected_panel,
+            ),
+        ],
+        height=height,
+        divider_color=ft.Colors.GREY_300,
         expand=True,
     )
 
@@ -705,6 +760,7 @@ def _plan_form(
     on_override_open_change=None,
     mode_menu_open: bool = False,
     on_mode_menu_open_change=None,
+    task_panel_height: int = _TASK_PANEL_HEIGHT,
 ):
     """新建/编辑测试计划的表单。"""
     plan_task_list = plan_service.plan_tasks(draft, tasks)
@@ -844,9 +900,30 @@ def _plan_form(
                 spacing=12,
             ),
             section_title(
-                f"测试任务（可多选，已选择 {len(draft.task_ids)} 项）"
+                f"测试任务（同一任务可多次添加，共 {len(draft.task_ids)} 项执行）"
             ),
-            _task_selection_ui(draft, tasks, cb),
+            _task_selection_ui(draft, tasks, cb, height=task_panel_height),
+            ft.Row(
+                [
+                    ft.GestureDetector(
+                        content=ft.Container(
+                            content=ft.Container(
+                                width=48,
+                                height=4,
+                                border_radius=2,
+                                bgcolor=ft.Colors.GREY_400,
+                            ),
+                            alignment=ft.Alignment.CENTER,
+                            height=12,
+                            tooltip="上下拖动调整区域高度",
+                        ),
+                        mouse_cursor=ft.MouseCursor.RESIZE_UP_DOWN,
+                        on_vertical_drag_update=lambda e: cb["task_panel_resize"](e),
+                    )
+                ],
+                alignment=ft.MainAxisAlignment.CENTER,
+                height=12,
+            ),
             section_title("通知渠道（可多选）"),
             shad.Card(
                 content=ft.Column(
@@ -890,7 +967,11 @@ def _plan_form(
             ),
             *param_rows,
             _param_add_row(draft, plan_task_list, cb),
-            section_title("单任务参数（批量值参数留空沿用批量值；不在批量值中的参数视为已单独设置，默认填入任务默认值）"),
+            section_title(
+                "单次执行参数（同一任务多次执行时每次可单独设置不同值；"
+                "批量值参数留空沿用批量值；不在批量值中的参数视为已单独设置，"
+                "默认填入任务默认值）"
+            ),
             *_override_sections(
                 draft,
                 tasks,
@@ -1111,6 +1192,7 @@ def PlanView():
     show_errors, set_show_errors = ft.use_state(False)
     override_open, set_override_open = ft.use_state([])
     mode_menu_open, set_mode_menu_open = ft.use_state(False)
+    task_panel_height, set_task_panel_height = ft.use_state(_TASK_PANEL_HEIGHT)
 
     tasks = task_store.get_tasks()
     tasks_by_id = {t.id: t for t in tasks}
@@ -1141,6 +1223,7 @@ def PlanView():
             replace(
                 plan,
                 task_ids=list(plan.task_ids),
+                task_entry_ids=list(plan.task_entry_ids),
                 notify_channel_ids=list(plan.notify_channel_ids),
                 params=[replace(p) for p in merged],
                 overrides={t: dict(v) for t, v in plan.overrides.items()},
@@ -1194,11 +1277,17 @@ def PlanView():
                 show_message(f"通知模板有误，请修正后再保存：\n{ex}", title="模板错误")
                 return
         cleaned_gates: dict[str, CaseGate] = {}
-        for tid in draft.task_ids[:-1]:
-            if draft.task_failure.get(tid) != FailureAction.CASES:
+        occurrences = plan_service.task_occurrence_info(draft.task_ids)
+        for entry_id, task_id, occurrence in zip(
+            draft.task_entry_ids[:-1],
+            draft.task_ids[:-1],
+            occurrences[:-1],
+            strict=True,
+        ):
+            if draft.task_failure.get(entry_id) != FailureAction.CASES:
                 continue
-            gate = draft.task_case_gate.get(tid) or CaseGate()
-            task = tasks_by_id.get(tid)
+            gate = draft.task_case_gate.get(entry_id) or CaseGate()
+            task = tasks_by_id.get(task_id)
             if task is not None:
                 allowed = set(task.case_keys)
                 gate = replace(
@@ -1206,24 +1295,25 @@ def PlanView():
                     case_keys=[k for k in gate.case_keys if k in allowed],
                 )
                 if not gate.case_keys:
+                    label = plan_service.entry_display_name(task.name, occurrence)
                     show_message(
-                        f"任务「{task.name}」的失败处理为“按指定用例判定”，"
+                        f"任务「{label}」的失败处理为“按指定用例判定”，"
                         "请至少选择一条判定用例。",
                         title="保存失败",
                     )
                     return
-            cleaned_gates[tid] = gate
+            cleaned_gates[entry_id] = gate
+        selected_entries = set(draft.task_entry_ids)
         plan = replace(
             draft,
             name=draft.name.strip(),
             task_case_gate=cleaned_gates,
             overrides={
-                t: {k: v for k, v in vals.items() if v != ""}
-                for t, vals in draft.overrides.items()
-                if t in draft.task_ids
+                entry_id: {k: v for k, v in vals.items() if v != ""}
+                for entry_id, vals in draft.overrides.items()
+                if entry_id in selected_entries
             },
         )
-        plan.task_ids = list(dict.fromkeys(plan.task_ids))
         plan.task_failure = plan.normalized_task_failure()
         plan.task_case_gate = plan.normalized_task_case_gate()
         if draft_index is None:
@@ -1252,7 +1342,9 @@ def PlanView():
             show_message("该计划未选择测试任务。")
             return
         known_ids = {t.id for t in tasks}
-        missing = [tid for tid in plan.task_ids if tid not in known_ids]
+        missing = list(
+            dict.fromkeys(tid for tid in plan.task_ids if tid not in known_ids)
+        )
         if missing:
             # 缺失任务不再静默跳过：执行时标记为失败，这里先让用户知情
             confirm_dialog(
@@ -1280,68 +1372,69 @@ def PlanView():
     def on_field(field, e):
         set_draft(replace(draft, **{field: e.control.value or ""}))
 
-    def apply_task_ids(ids, policies=None, gates=None):
-        ids = list(dict.fromkeys(ids))
-        policies = dict(draft.task_failure if policies is None else policies)
-        gates = dict(draft.task_case_gate if gates is None else gates)
-        previous_tasks = plan_service.plan_tasks(draft, tasks)  # 勾选变化前的任务集合
-        new_draft = replace(
-            draft,
-            task_ids=ids,
-            task_failure=policies,
-            task_case_gate=gates,
+    def on_task_panel_resize(e):
+        delta = getattr(getattr(e, "local_delta", None), "y", 0) or 0
+        if not delta:
+            return
+        set_task_panel_height(
+            lambda current: max(
+                _MIN_TASK_PANEL_HEIGHT,
+                min(_MAX_TASK_PANEL_HEIGHT, current + delta),
+            )
         )
-        new_draft.task_failure = new_draft.normalized_task_failure()
-        new_draft.task_case_gate = new_draft.normalized_task_case_gate()
-        selected = set(ids)
-        new_draft = replace(
-            new_draft,
-            params=plan_service.batch_params(
-                new_draft,
-                plan_service.plan_tasks(new_draft, tasks),
-                previous_tasks,
-            ),
+
+    def apply_plan_tasks(plan, previous_tasks=None):
+        """规范失败处理/判定用例/单次执行覆盖，并随任务集合刷新批量值参数。"""
+        selected_entries = set(plan.task_entry_ids)
+        plan = replace(
+            plan,
+            task_failure=plan.normalized_task_failure(),
+            task_case_gate=plan.normalized_task_case_gate(),
             overrides={
-                tid: values
-                for tid, values in new_draft.overrides.items()
-                if tid in selected
+                entry_id: values
+                for entry_id, values in plan.overrides.items()
+                if entry_id in selected_entries
             },
         )
-        set_draft(new_draft)
+        plan = replace(
+            plan,
+            params=plan_service.batch_params(
+                plan,
+                plan_service.plan_tasks(plan, tasks),
+                previous_tasks,
+            ),
+        )
+        set_draft(plan)
 
-    def on_task_toggle(e):
-        ids = list(draft.task_ids)
-        policies = dict(draft.task_failure)
-        gates = dict(draft.task_case_gate)
-        if e.control.value:
-            if e.control.data not in ids:
-                ids.append(e.control.data)
-        else:
-            if e.control.data in ids:
-                ids.remove(e.control.data)
-            policies.pop(e.control.data, None)  # 取消勾选时清掉其失败处理设置
-            gates.pop(e.control.data, None)
-        apply_task_ids(ids, policies, gates)
+    def on_task_add(task_id):
+        previous_tasks = plan_service.plan_tasks(draft, tasks)
+        new_plan, _ = plan_service.add_task_entry(draft, task_id)
+        apply_plan_tasks(new_plan, previous_tasks)
 
-    def on_task_move(task_id, offset):
-        ids = plan_service.move_task_by_offset(
-            draft.task_ids,
-            task_id,
+    def on_task_remove(entry_id):
+        previous_tasks = plan_service.plan_tasks(draft, tasks)
+        new_plan = plan_service.remove_task_entry(draft, entry_id)
+        apply_plan_tasks(new_plan, previous_tasks)
+
+    def on_task_move(entry_id, offset):
+        entry_ids = plan_service.move_task_by_offset(
+            draft.task_entry_ids,
+            entry_id,
             offset,
         )
-        apply_task_ids(ids)
+        apply_plan_tasks(plan_service.reorder_task_entries(draft, entry_ids))
 
     def on_task_drop(source, target):
-        ids = plan_service.move_task_to_target(
-            draft.task_ids,
+        entry_ids = plan_service.move_task_to_target(
+            draft.task_entry_ids,
             source,
             target,
         )
-        apply_task_ids(ids)
+        apply_plan_tasks(plan_service.reorder_task_entries(draft, entry_ids))
 
-    def on_override(task_id, pid, value):
+    def on_override(entry_id, pid, value):
         overrides = {t: dict(v) for t, v in draft.overrides.items()}
-        current = overrides.setdefault(task_id, {})
+        current = overrides.setdefault(entry_id, {})
         if value == "":
             current.pop(pid, None)  # 留空即沿用批量值
         else:
@@ -1385,22 +1478,26 @@ def PlanView():
         set_draft(replace(draft, params=params))
 
     def on_task_failure(e):
-        task_id = e.control.data
+        entry_id = e.control.data
         action = FailureAction(e.control.value)
         policies = dict(draft.task_failure)
-        policies[task_id] = action
+        policies[entry_id] = action
         gates = dict(draft.task_case_gate)
         if action == FailureAction.CASES:
-            gates.setdefault(task_id, CaseGate())
+            gates.setdefault(entry_id, CaseGate())
         new_draft = replace(draft, task_failure=policies, task_case_gate=gates)
         new_draft.task_failure = new_draft.normalized_task_failure()
         new_draft.task_case_gate = new_draft.normalized_task_case_gate()
         set_draft(new_draft)
 
-    def open_case_gate(task_id):
+    def open_case_gate(entry_id):
+        task_id = draft.task_id_for_entry(entry_id)
+        if task_id is None:
+            return
+
         def on_save(gate: CaseGate):
             gates = dict(draft.task_case_gate)
-            gates[task_id] = gate
+            gates[entry_id] = gate
             new_draft = replace(draft, task_case_gate=gates)
             new_draft.task_case_gate = new_draft.normalized_task_case_gate()
             set_draft(new_draft)
@@ -1408,8 +1505,8 @@ def PlanView():
         _open_case_gate_dialog(
             ft.context.page,
             tasks_by_id.get(task_id),
-            task_id,
-            draft.task_case_gate.get(task_id) or CaseGate(),
+            entry_id,
+            draft.task_case_gate.get(entry_id) or CaseGate(),
             on_save,
         )
 
@@ -1683,7 +1780,8 @@ def PlanView():
 
     cb = {
         "field": on_field,
-        "task_toggle": on_task_toggle,
+        "task_add": on_task_add,
+        "task_remove": on_task_remove,
         "task_move": on_task_move,
         "task_drop": on_task_drop,
         "notify_toggle": on_notify_toggle,
@@ -1698,6 +1796,7 @@ def PlanView():
         "override": on_override,
         "task_failure": on_task_failure,
         "open_case_gate": open_case_gate,
+        "task_panel_resize": on_task_panel_resize,
         "save": on_save,
         "cancel": on_cancel,
     }
@@ -1726,6 +1825,7 @@ def PlanView():
                 on_override_open_change=set_override_open,
                 mode_menu_open=mode_menu_open,
                 on_mode_menu_open_change=set_mode_menu_open,
+                task_panel_height=task_panel_height,
             )
         )
     elif not plans:
