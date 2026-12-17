@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from models import FailureAction, ParamKind, ParamSource, Task, TaskParam, TestPlan
+from models import CaseMode, FailureAction, ParamKind, ParamSource, Task, TaskParam, TestPlan
 from services import plan_store, task_store
 from services.json_store import JsonListStore
 
@@ -46,6 +46,20 @@ def _fresh(tmp_path, monkeypatch):
 def test_task_round_trip():
     task = _sample_task()
     assert Task.from_dict(task.to_dict()) == task
+
+
+def test_case_mode_round_trip():
+    task = Task(
+        name="t",
+        case_mode=CaseMode.ALL,
+        case_keys=[],
+    )
+    assert Task.from_dict(task.to_dict()).case_mode == CaseMode.ALL
+    selected = Task.from_dict(
+        {"name": "t", "case_mode": "selected", "case_keys": ["a/b/c"]}
+    )
+    assert selected.case_mode == CaseMode.SELECTED
+    assert selected.case_keys == ["a/b/c"]
 
 
 def test_legacy_task_without_timeout_is_unlimited():

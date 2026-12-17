@@ -6,8 +6,12 @@ from types import SimpleNamespace
 
 from models import (
     CaseGate,
+    CaseMode,
     CasePassRule,
+    CaseSet,
     FailureAction,
+    Script,
+    SingleCase,
     Task,
     TaskParam,
     TestPlan,
@@ -375,3 +379,65 @@ def test_non_batch_param_prefilled_with_task_default():
         assert rows["USER（环境变量）"].label == "单任务值"  # 不在批量值 → 已覆盖
         assert rows["USER（环境变量）"].value == expected  # 默认填入任务默认值
         assert rows["BASE_URL（环境变量）"].label == "单任务覆盖"  # 批量值参数 → 可覆盖
+
+
+def test_task_selection_disables_add_for_task_without_valid_cases():
+    """无有效用例的任务在计划可选列表中禁用“添加”并提示。"""
+    script = Script(
+        id="script-1",
+        name="s",
+        cases=[
+            CaseSet(title="t.py", cases=[SingleCase(name="c1")]),
+        ],
+    )
+    invalid = Task(
+        name="empty",
+        script_id=script.id,
+        case_mode=CaseMode.SELECTED,
+        case_keys=[],
+    )
+    valid = Task(
+        name="valid",
+        script_id=script.id,
+        case_mode=CaseMode.SELECTED,
+        case_keys=["t.py/c1"],
+    )
+    cb = {"task_add": lambda task_id: None}
+
+    layout = plan_view._task_selection_ui(
+        TestPlan(), [invalid, valid], cb, scripts=[script]
+    )
+    controls = list(_walk(layout))
+    add_buttons = [
+        c
+        for c in controls
+        if type(c).__name__ == "Button"
+        and _label_text(getattr(c, "content", None)) == "添加"
+    ]
+    assert [button.disabled for button in add_buttons] == [True, False]
+    texts = [
+        getattr(c, "value", "") or ""
+        for c in controls
+        if type(c).__name__ == "Text"
+    ]
+    assert any("不能加入计划" in text for text in texts)
+
+
+def test_case_gate_dialog_uses_provided_available_keys():
+    page = _FakePage()
+    task = Task(name="A", case_mode=CaseMode.ALL)
+    plan_view._open_case_gate_dialog(
+        page,
+        task,
+        task.id,
+        CaseGate(),
+        lambda gate: None,
+        available_keys=["t.py/c1", "t.py/c2"],
+    )
+    controls = list(_walk(page.dialog.content))
+    labels = [
+        _label_text(getattr(c, "label", None))
+        for c in controls
+        if type(c).__name__ == "Checkbox"
+    ]
+    assert labels == ["t.py/c1", "t.py/c2"]

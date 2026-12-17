@@ -17,11 +17,21 @@ import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from models import CaseSet, ExecResult, ParamKind, ParamSource, Task, TaskParam, TestResult
+from models import (
+    CaseMode,
+    CaseSet,
+    ExecResult,
+    ParamKind,
+    ParamSource,
+    Task,
+    TaskParam,
+    TestResult,
+)
 from services import app_log, paths, pytest_options, python_runtime, run_control
 
 logger = app_log.get_logger(__name__)
@@ -91,7 +101,9 @@ class PytestExecutor:
             log("[PYTEST] !! 当前进程无管理员权限（启动时未授予）：需要管理员的用例会被跳过")
 
         node_ids: list[str] = []
-        if task.case_keys:
+        if task.case_mode == CaseMode.ALL:
+            log("[PYTEST] 全部用例模式：执行脚本文件夹下的全部用例")
+        elif task.case_keys:
             mapping = self._node_id_map(folder)
             for key in task.case_keys:
                 node_id = mapping.get(key)
@@ -104,7 +116,8 @@ class PytestExecutor:
                 log("[PYTEST] !! 筛选的用例均未匹配，任务无法执行")
                 return ExecResult(ok=False, message="筛选的用例均未匹配")
         else:
-            log("[PYTEST] 未筛选用例，执行脚本文件夹下的全部用例")
+            log("[PYTEST] !! 任务为筛选用例模式但未选择任何用例，任务无法执行")
+            return ExecResult(ok=False, message="任务未选择任何用例")
 
         try:
             python = python_runtime.pytest_python()
@@ -428,8 +441,24 @@ class CanoeExecutor:
         return bool(path) and Path(path).suffix.lower() == ".cfg"
 
     def run(self, task, params, log) -> ExecResult:
-        from services import canoe_runner
+        from services import canoe_runner, script_store, task_cases
 
+        if task.case_mode == CaseMode.ALL:
+            script = (
+                script_store.find_script_by_id(task.script_id)
+                if task.script_id
+                else None
+            )
+            if script is None:
+                message = "任务为全部用例模式，但未找到关联脚本"
+                log(f"!! {message}")
+                return ExecResult(ok=False, message=message)
+            keys = task_cases.script_case_keys(script)
+            if not keys:
+                message = "任务为全部用例模式，但关联脚本当前没有用例"
+                log(f"!! {message}")
+                return ExecResult(ok=False, message=message)
+            task = replace(task, case_keys=keys, case_mode=CaseMode.SELECTED)
         return canoe_runner.run_canoe_task(task, params, log)
 
 

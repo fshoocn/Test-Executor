@@ -49,6 +49,16 @@ def find(kind: str) -> ScriptImporter | None:
     return next((i for i in _importers if i.kind == kind), None)
 
 
+def importer_for_path(path: Path | str | None) -> ScriptImporter:
+    """按路径扩展名匹配导入器；普通文件夹默认视为 pytest。"""
+    suffix = Path(path).suffix.lower().removeprefix(".") if path else ""
+    if suffix:
+        for importer in _importers:
+            if suffix in importer.extensions:
+                return importer
+    return find("pytest") or _importers[0]
+
+
 def _parse_pytest_with_options(folder: Path) -> Script:
     """解析 pytest 脚本：用例树 + 自定义选项一次解析好。
 

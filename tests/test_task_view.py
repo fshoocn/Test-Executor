@@ -1,8 +1,21 @@
 """任务页执行参数选项添加行的测试：自定义与内置选项分开提供。"""
 
+from collections import defaultdict
+
 import flet_shadcn_ui as shad
 
-from models import ParamKind, ParamSource, PytestOption, Task, TaskParam
+from models import (
+    CaseMode,
+    CaseSet,
+    ParamKind,
+    ParamSource,
+    PytestOption,
+    Script,
+    SingleCase,
+    Task,
+    TaskParam,
+)
+from views import task_view
 from views.task_view import _option_add_row
 
 
@@ -74,3 +87,52 @@ def test_option_add_row_shows_discover_error():
     assert "paramiko" in hint.description
     assert row.controls[0].disabled is True  # 自定义栏禁用并附带原因
     assert row.controls[1].disabled is not True  # 内置选项仍可选
+
+
+def _walk_controls(node):
+    yield node
+    content = getattr(node, "content", None)
+    if content is not None:
+        yield from _walk_controls(content)
+    for child in getattr(node, "controls", None) or []:
+        yield from _walk_controls(child)
+
+
+def test_task_form_all_mode_shows_all_cases_without_case_table():
+    """全部用例模式不构建万级用例表，只显示动态全部用例摘要。"""
+    script = Script(
+        id="script-1",
+        name="s",
+        cases=[
+            CaseSet(title="t.py", cases=[SingleCase(name="c1"), SingleCase(name="c2")])
+        ],
+    )
+    draft = Task(
+        name="t",
+        script_id=script.id,
+        script_name=script.name,
+        script_path="tests/s",
+        case_mode=CaseMode.ALL,
+    )
+    cb = defaultdict(lambda: (lambda e=None: None))
+    form = task_view._task_form(
+        "编辑任务",
+        draft,
+        [script],
+        [],
+        [],
+        {"case": "", "set": "", "desc": "", "tag": ""},
+        [],
+        [],
+        [],
+        False,
+        "",
+        "",
+        False,
+        cb,
+        all_case_count=2,
+    )
+    controls = list(_walk_controls(form))
+    texts = [getattr(c, "value", "") for c in controls if type(c).__name__ == "Text"]
+    assert any("全部用例" in str(text) for text in texts)
+    assert not any(type(c).__name__ == "DataTable" for c in controls)

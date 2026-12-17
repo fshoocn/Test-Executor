@@ -11,7 +11,7 @@ from .notification import (
 from .plan import CaseGate, CasePassRule, FailureAction, NotificationMode, TestPlan
 from .result import ExecResult, PlanRun, RunStatus, TaskResult
 from .script import PytestOption, Script
-from .task import ParamKind, ParamSource, Task, TaskParam
+from .task import CaseMode, ParamKind, ParamSource, Task, TaskParam
 
 __all__ = [
     "Case",
@@ -24,6 +24,7 @@ __all__ = [
     "TaskParam",
     "ParamSource",
     "ParamKind",
+    "CaseMode",
     "TestPlan",
     "FailureAction",
     "CaseGate",

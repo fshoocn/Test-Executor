@@ -6,7 +6,7 @@ import flet as ft
 import flet_shadcn_ui as shad
 
 from models import Case, CaseSet, Script
-from services import app_log, canoe_parser, script_importers, script_store
+from services import app_log, canoe_parser, run_store, script_importers, script_store
 from services.case_tree import (
     count_cases as _count_cases,
 )
@@ -19,11 +19,14 @@ from services.case_tree import (
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     AccordionItem,
+    AdaptiveDialog,
     Button,
     Input,
+    Select,
     btn,
     confirm_dialog,
     empty_hint,
+    fit_dialog_size,
     page_title,
     show_message,
 )
@@ -105,6 +108,8 @@ def _script_item(
     on_delete,
     *,
     expanded: bool = True,
+    on_reparse=None,
+    on_update_path=None,
 ) -> shad.AccordionItem:
     title = f"{script.name or '未命名脚本'}（{_count_cases(script.cases)} 条用例）"
     if not expanded:
@@ -143,6 +148,16 @@ def _script_item(
                 ft.Row(
                     [
                         ft.Text(str(script.path), size=12, color=ft.Colors.GREY, expand=True),
+                        btn(
+                            "更新路径",
+                            lambda e, i=index: on_update_path(i),
+                            disabled=on_update_path is None,
+                        ),
+                        btn(
+                            "重新解析",
+                            lambda e, i=index: on_reparse(i),
+                            disabled=on_reparse is None,
+                        ),
                         btn("删除", on_delete_click, color=ft.Colors.RED),
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -210,6 +225,275 @@ def ScriptView():
         if task_n or plan_n:
             show_message(f"已一并删除引用该脚本的任务 {task_n} 个、计划 {plan_n} 个。")
 
+    def _refresh_open_groups(index, cases):
+        prefix = f"{index}/"
+        groups = _group_keys(cases, prefix)
+        set_open_groups(
+            lambda prev: [
+                *(key for key in prev if not key.startswith(prefix)),
+                *groups,
+            ]
+        )
+
+    async def pick_script_path(importer):
+        if picker_ref.current is None:
+            picker_ref.current = ft.FilePicker()
+        if importer.pick == "folder":
+            picked = await picker_ref.current.get_directory_path(
+                dialog_title=importer.pick_title or f"选择{importer.label}目录",
+            )
+            return Path(picked) if picked else None
+        files = await picker_ref.current.pick_files(
+            dialog_title=importer.pick_title or f"选择{importer.label}文件",
+            file_type=ft.FilePickerFileType.CUSTOM,
+            allowed_extensions=list(importer.extensions),
+        )
+        return Path(files[0].path) if files else None
+
+    def _commit_parse_result(index, candidate, decisions, diff):
+        try:
+            script_store.apply_script_update(index, candidate, decisions)
+        except Exception as ex:
+            logger.exception("应用脚本解析结果失败")
+            show_message(f"应用脚本变更失败：{ex}", title="更新失败")
+            return
+        latest = script_store.get_scripts()
+        set_scripts(latest)
+        if index < len(latest):
+            _refresh_open_groups(index, latest[index].cases)
+        message = (
+            f"脚本「{candidate.name or '未命名脚本'}」解析完成："
+            f"用例 {diff.old_count} → {diff.new_count} 条"
+            f"（新增 {len(diff.added_keys)}，减少 {len(diff.removed_keys)}）。"
+        )
+        if diff.new_count == 0:
+            message += "\n当前脚本没有用例，相关任务将无法加入或执行测试计划。"
+        if decisions:
+            removed = sum(1 for action in decisions.values() if action == "remove")
+            deleted = sum(1 for action in decisions.values() if action == "delete")
+            parts = []
+            if removed:
+                parts.append(f"移除缺少用例的任务 {removed} 个")
+            if deleted:
+                parts.append(f"删除任务 {deleted} 个")
+            if parts:
+                message += "\n" + "，".join(parts) + "。"
+        show_message(message, title="解析完成")
+
+    def show_missing_cases_dialog(index, script, candidate, diff, missing_tasks):
+        page = ft.context.page
+        decisions = {item.task.id: "remove" for item in missing_tasks}
+        rows: list[ft.Control] = []
+        for item in missing_tasks:
+            task = item.task
+            shown = item.missing_keys[:5]
+            preview = "、".join(shown)
+            if len(item.missing_keys) > len(shown):
+                preview += f" … 共 {len(item.missing_keys)} 条"
+            plan_text = (
+                f"涉及计划：{'、'.join(item.plan_names)}"
+                if item.plan_names
+                else "未被任何测试计划引用"
+            )
+            rows.append(
+                shad.Card(
+                    content=ft.Column(
+                        [
+                            ft.Text(
+                                f"{task.name}（缺少 {len(item.missing_keys)} 条用例）",
+                                size=14,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            ft.Text(
+                                f"缺少用例：{preview}",
+                                size=12,
+                                color=ft.Colors.GREY,
+                            ),
+                            ft.Text(
+                                plan_text,
+                                size=12,
+                                color=(
+                                    ft.Colors.RED
+                                    if item.plan_names
+                                    else ft.Colors.GREY
+                                ),
+                            ),
+                            Select(
+                                label="处理方式",
+                                value="remove",
+                                width=360,
+                                data=task.id,
+                                options=[
+                                    shad.SelectOption(
+                                        value="remove",
+                                        text="保留任务，移除缺少的用例",
+                                    ),
+                                    shad.SelectOption(
+                                        value="delete",
+                                        text="删除该测试任务（并从计划中移除）",
+                                    ),
+                                ],
+                                on_change=lambda e: decisions.__setitem__(
+                                    str(e.control.data),
+                                    e.control.value or "remove",
+                                ),
+                            ),
+                        ],
+                        spacing=6,
+                    ),
+                    padding=10,
+                )
+            )
+        summary = (
+            f"脚本「{script.name or '未命名脚本'}」解析结果：用例 "
+            f"{diff.old_count} → {diff.new_count} 条"
+            f"（新增 {len(diff.added_keys)}，减少 {len(diff.removed_keys)}）。"
+        )
+        if script.path != candidate.path:
+            summary += f"\n新路径：{candidate.path}"
+        body = ft.Column(
+            [
+                ft.Text(summary, selectable=True),
+                ft.Text(
+                    "以下测试任务勾选了已不存在的用例，请选择每个任务的处理方式：",
+                    size=12,
+                    color=ft.Colors.GREY,
+                ),
+                *rows,
+            ],
+            spacing=10,
+            scroll=ft.ScrollMode.AUTO,
+            tight=True,
+        )
+        dialog: AdaptiveDialog | None = None
+
+        def close(e=None):
+            if dialog is not None:
+                dialog.release()
+            page.pop_dialog()
+
+        def dismiss(_=None):
+            if dialog is not None:
+                dialog.release()
+
+        def confirm(e):
+            close(e)
+            _commit_parse_result(index, candidate, dict(decisions), diff)
+
+        dialog = AdaptiveDialog(
+            modal=True,
+            variant=shad.DialogVariant.ALERT,
+            title=ft.Text(
+                "用例减少，需确认任务处理",
+                size=18,
+                weight=ft.FontWeight.BOLD,
+            ),
+            content=body,
+            actions=[
+                btn("确认应用", confirm, primary=True),
+                btn("取消更新", close),
+            ],
+            on_dismiss=dismiss,
+        )
+        desired_height = min(620, 220 + min(len(rows), 6) * 130)
+        dialog.fit_content(
+            page,
+            lambda w, h: fit_dialog_size(
+                desired_width=760,
+                desired_height=desired_height,
+                window_width=w,
+                window_height=h,
+                min_width=400,
+                min_height=220,
+            ),
+        )
+        page.show_dialog(dialog)
+
+    def apply_parse_result(index, parsed, new_path):
+        scripts_now = script_store.get_scripts()
+        if index >= len(scripts_now):
+            return
+        script = scripts_now[index]
+        candidate = script_store.make_updated_script(script, parsed, new_path)
+        new_keys = script_store.script_case_keys(candidate)
+        diff = script_store.diff_script_cases(script, candidate)
+        missing_tasks = script_store.find_missing_task_cases(script, new_keys)
+        if not missing_tasks:
+            _commit_parse_result(index, candidate, {}, diff)
+            return
+        show_missing_cases_dialog(index, script, candidate, diff, missing_tasks)
+
+    async def reparse_script(index):
+        if busy_msg:
+            return
+        if run_store.is_running():
+            show_message("测试计划正在执行中，请等待完成后再重新解析脚本。")
+            return
+        scripts_now = script_store.get_scripts()
+        if index >= len(scripts_now):
+            return
+        script = scripts_now[index]
+        if script.path is None:
+            show_message("该脚本未设置路径，请先更新脚本路径。", title="无法重新解析")
+            return
+        path = Path(script.path)
+        if not path.exists():
+            show_message(f"脚本路径不存在：{path}", title="解析失败")
+            return
+        importer = script_importers.importer_for_path(path)
+        if importer.pick == "folder" and not path.is_dir():
+            show_message(f"脚本路径不是文件夹：{path}", title="解析失败")
+            return
+        if importer.pick == "files" and not path.is_file():
+            show_message(f"脚本路径不是文件：{path}", title="解析失败")
+            return
+        set_busy_msg(importer.busy_message)
+        try:
+            parsed = await asyncio.to_thread(importer.import_script, path)
+        except canoe_parser.NoTestDataError:
+            show_message("该工程中未读取到任何数据", title="解析失败")
+            return
+        except Exception as ex:
+            logger.exception("重新解析脚本失败：%s", path)
+            show_message(str(ex), title="解析失败")
+            return
+        finally:
+            set_busy_msg("")
+        apply_parse_result(index, parsed, None)
+
+    async def update_script_path(index):
+        if busy_msg:
+            return
+        if run_store.is_running():
+            show_message("测试计划正在执行中，请等待完成后再更新脚本路径。")
+            return
+        scripts_now = script_store.get_scripts()
+        if index >= len(scripts_now):
+            return
+        script = scripts_now[index]
+        importer = script_importers.importer_for_path(script.path)
+        picked = await pick_script_path(importer)
+        if picked is None:
+            return
+        try:
+            new_path = script_store.validate_update_path(script.id, picked)
+        except ValueError as ex:
+            show_message(str(ex), title="路径无效")
+            return
+        set_busy_msg(importer.busy_message)
+        try:
+            parsed = await asyncio.to_thread(importer.import_script, new_path)
+        except canoe_parser.NoTestDataError:
+            show_message("该工程中未读取到任何数据", title="解析失败")
+            return
+        except Exception as ex:
+            logger.exception("解析新脚本路径失败：%s", new_path)
+            show_message(str(ex), title="解析失败")
+            return
+        finally:
+            set_busy_msg("")
+        apply_parse_result(index, parsed, new_path)
+
     def on_fab_hover(e):
         set_menu_open(str(e.data).lower() == "true")
 
@@ -221,20 +505,7 @@ def ScriptView():
         if importer is None:
             return
         set_menu_open(False)
-        if picker_ref.current is None:
-            picker_ref.current = ft.FilePicker()
-        if importer.pick == "folder":
-            picked = await picker_ref.current.get_directory_path(
-                dialog_title=importer.pick_title or f"选择{importer.label}目录",
-            )
-            path = Path(picked) if picked else None
-        else:
-            files = await picker_ref.current.pick_files(
-                dialog_title=importer.pick_title or f"选择{importer.label}文件",
-                file_type=ft.FilePickerFileType.CUSTOM,
-                allowed_extensions=list(importer.extensions),
-            )
-            path = Path(files[0].path) if files else None
+        path = await pick_script_path(importer)
         if path is None:
             return
         set_busy_msg(importer.busy_message)
@@ -296,6 +567,12 @@ def ScriptView():
                         on_expand_change,
                         delete_script,
                         expanded=f"script-{i}" in expanded_set,
+                        on_reparse=lambda index: asyncio.ensure_future(
+                            reparse_script(index)
+                        ),
+                        on_update_path=lambda index: asyncio.ensure_future(
+                            update_script_path(index)
+                        ),
                     )
                     for i, script in enumerate(scripts)
                 ],

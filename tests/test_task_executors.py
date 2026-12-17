@@ -6,8 +6,26 @@ from pathlib import Path
 
 import pytest
 
-from models import ParamKind, ParamSource, Task, TaskParam
-from services import paths, python_runtime, run_control, task_executors
+from models import (
+    CaseMode,
+    CaseSet,
+    ExecResult,
+    ParamKind,
+    ParamSource,
+    Script,
+    SingleCase,
+    Task,
+    TaskParam,
+)
+from services import (
+    canoe_runner,
+    paths,
+    python_runtime,
+    run_control,
+    script_store,
+    task_executors,
+)
+from services.json_store import JsonListStore
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +54,60 @@ def test_empty_script_path_is_rejected(tmp_path):
     assert executor.supports(task) is False
     res = executor.run(task, [], lambda _line: None)
     assert not res.ok and "未关联脚本路径" in res.message
+
+
+def test_pytest_selected_mode_without_cases_fails(tmp_path):
+    """筛选模式未选任何用例时不得退化为执行全部用例。"""
+    folder = tmp_path / "empty_selected"
+    folder.mkdir()
+    (folder / "test_ok.py").write_text("def test_ok():\n    pass\n", encoding="utf-8")
+    task = Task(
+        name="t",
+        script_path=str(folder),
+        case_mode=CaseMode.SELECTED,
+    )
+    res = task_executors.PytestExecutor().run(task, [], lambda _line: None)
+
+    assert not res.ok
+    assert "未选择任何用例" in res.message
+
+
+def test_canoe_all_mode_expands_all_current_script_cases(tmp_path, monkeypatch):
+    """CANoe 全部用例模式按脚本当前用例展开后交给执行器。"""
+    script = Script(
+        name="cfg",
+        path=tmp_path / "x.cfg",
+        cases=[
+            CaseSet(
+                title="Mod",
+                cases=[SingleCase(name="c1"), SingleCase(name="c2")],
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        script_store,
+        "_store",
+        JsonListStore(tmp_path / "scripts.json", Script.from_dict),
+    )
+    script_store.add_script(script)
+    captured = {}
+
+    def fake_run(task, params, log):
+        captured["task"] = task
+        return ExecResult(ok=True, passed=2, total=2)
+
+    monkeypatch.setattr(canoe_runner, "run_canoe_task", fake_run)
+    task = Task(
+        name="t",
+        script_id=script.id,
+        script_path=str(script.path),
+        case_mode=CaseMode.ALL,
+    )
+    res = task_executors.CanoeExecutor().run(task, [], lambda _line: None)
+
+    assert res.ok
+    assert captured["task"].case_mode == CaseMode.SELECTED
+    assert captured["task"].case_keys == ["Mod/c1", "Mod/c2"]
 
 
 def test_pytest_timeout_terminates_hung_test(tmp_path):

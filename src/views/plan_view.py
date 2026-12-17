@@ -31,6 +31,8 @@ from services import (
     plan_store,
     python_runtime,
     run_store,
+    script_store,
+    task_cases,
     task_store,
 )
 from services.notify_help import NOTIFY_TEMPLATE_HELP
@@ -370,9 +372,40 @@ def _override_sections(
     ]
 
 
-def _task_selection_ui(draft, tasks, cb, *, height: int = _TASK_PANEL_HEIGHT):
+def _task_selection_ui(
+    draft,
+    tasks,
+    cb,
+    *,
+    height: int = _TASK_PANEL_HEIGHT,
+    scripts=None,
+):
     """测试任务选择：左右可拖拽分栏的可选任务卡片与有序执行卡片。"""
     task_by_id = {task.id: task for task in tasks}
+    scripts_by_id = (
+        {script.id: script for script in scripts}
+        if scripts is not None
+        else {}
+    )
+    script_keys_cache: dict[str, list[str]] = {}
+
+    def _script_and_keys(task):
+        if scripts is None or not task.script_id:
+            return None, None
+        script = scripts_by_id.get(task.script_id)
+        if script is None:
+            return None, None
+        if script.id not in script_keys_cache:
+            script_keys_cache[script.id] = task_cases.script_case_keys(script)
+        return script, script_keys_cache[script.id]
+
+    def _invalid_reason(task):
+        if scripts is not None and task.script_id and task.script_id not in scripts_by_id:
+            return "关联脚本不存在"
+        script, script_keys = _script_and_keys(task)
+        return task_cases.task_invalid_reason(
+            task, script, script_keys=script_keys
+        )
 
     available_cards: list[ft.Control] = []
     added_counts: dict[str, int] = {}
@@ -380,31 +413,44 @@ def _task_selection_ui(draft, tasks, cb, *, height: int = _TASK_PANEL_HEIGHT):
         added_counts[task_id] = added_counts.get(task_id, 0) + 1
     for task in tasks:
         added_count = added_counts.get(task.id, 0)
+        invalid_reason = _invalid_reason(task)
+        task_info_controls: list[ft.Control] = [
+            ft.Text(
+                task.name,
+                size=14,
+                weight=ft.FontWeight.BOLD,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+            ft.Text(
+                task.description or "暂无描述",
+                size=12,
+                color=ft.Colors.GREY,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+            ft.Text(
+                task.script_name or "未关联脚本",
+                size=11,
+                color=ft.Colors.GREY,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            ),
+        ]
+        if invalid_reason:
+            task_info_controls.append(
+                ft.Text(
+                    f"无有效用例（{invalid_reason}），不能加入计划",
+                    size=11,
+                    color=ft.Colors.RED,
+                    no_wrap=True,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    tooltip=f"无有效用例（{invalid_reason}），不能加入计划",
+                )
+            )
         available_controls: list[ft.Control] = [
             ft.Column(
-                [
-                    ft.Text(
-                        task.name,
-                        size=14,
-                        weight=ft.FontWeight.BOLD,
-                        no_wrap=True,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                    ft.Text(
-                        task.description or "暂无描述",
-                        size=12,
-                        color=ft.Colors.GREY,
-                        no_wrap=True,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                    ft.Text(
-                        task.script_name or "未关联脚本",
-                        size=11,
-                        color=ft.Colors.GREY,
-                        no_wrap=True,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                ],
+                task_info_controls,
                 spacing=2,
                 expand=True,
                 tight=True,
@@ -421,6 +467,7 @@ def _task_selection_ui(draft, tasks, cb, *, height: int = _TASK_PANEL_HEIGHT):
             btn(
                 "添加",
                 lambda e, tid=task.id: cb["task_add"](tid),
+                disabled=bool(invalid_reason),
             )
         )
         available_cards.append(
@@ -463,6 +510,7 @@ def _task_selection_ui(draft, tasks, cb, *, height: int = _TASK_PANEL_HEIGHT):
             else (task.description or "暂无描述")
         )
         script_name = "" if missing else (task.script_name or "未关联脚本")
+        invalid_reason = None if missing else _invalid_reason(task)
 
         move_controls: list[ft.Control] = []
         can_move_up = position > 0
@@ -536,6 +584,20 @@ def _task_selection_ui(draft, tasks, cb, *, height: int = _TASK_PANEL_HEIGHT):
                         no_wrap=True,
                         overflow=ft.TextOverflow.ELLIPSIS,
                     ),
+                    *(
+                        [
+                            ft.Text(
+                                f"无有效用例（{invalid_reason}），无法执行",
+                                size=11,
+                                color=ft.Colors.RED,
+                                no_wrap=True,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                                tooltip=f"无有效用例（{invalid_reason}），无法执行",
+                            )
+                        ]
+                        if invalid_reason
+                        else []
+                    ),
                 ],
                 spacing=2,
                 expand=True,
@@ -563,17 +625,26 @@ def _task_selection_ui(draft, tasks, cb, *, height: int = _TASK_PANEL_HEIGHT):
                     if gate.rule == CasePassRule.ANY
                     else "所选用例全部通过"
                 )
-                selected_keys = (
-                    [k for k in gate.case_keys if k in set(task.case_keys)]
+                script, script_keys = (
+                    _script_and_keys(task) if task is not None else (None, None)
+                )
+                allowed_keys = (
+                    task_cases.task_effective_case_keys(
+                        task, script, script_keys=script_keys
+                    )
                     if task is not None
                     else []
                 )
-                configurable = task is not None and bool(task.case_keys)
+                allowed_set = set(allowed_keys)
+                selected_keys = [
+                    k for k in gate.case_keys if k in allowed_set
+                ]
+                configurable = task is not None and bool(allowed_keys)
                 if task is None:
                     summary = "任务已不存在，无法配置判定用例"
                     summary_color = ft.Colors.RED
-                elif not task.case_keys:
-                    summary = "该任务未筛选用例，无法配置判定用例"
+                elif not allowed_keys:
+                    summary = "该任务未筛选用例或无有效用例，无法配置判定用例"
                     summary_color = ft.Colors.RED
                 elif selected_keys:
                     summary = f"判定条件：{rule_text} · 已选 {len(selected_keys)} 条"
@@ -761,6 +832,7 @@ def _plan_form(
     mode_menu_open: bool = False,
     on_mode_menu_open_change=None,
     task_panel_height: int = _TASK_PANEL_HEIGHT,
+    scripts=None,
 ):
     """新建/编辑测试计划的表单。"""
     plan_task_list = plan_service.plan_tasks(draft, tasks)
@@ -902,7 +974,9 @@ def _plan_form(
             section_title(
                 f"测试任务（同一任务可多次添加，共 {len(draft.task_ids)} 项执行）"
             ),
-            _task_selection_ui(draft, tasks, cb, height=task_panel_height),
+            _task_selection_ui(
+                draft, tasks, cb, height=task_panel_height, scripts=scripts
+            ),
             ft.Row(
                 [
                     ft.GestureDetector(
@@ -992,13 +1066,18 @@ def _plan_form(
     )
 
 
-def _open_case_gate_dialog(page, task, task_id, gate, on_save):
+def _open_case_gate_dialog(
+    page, task, task_id, gate, on_save, *, available_keys=None
+):
     """打开指定用例判定配置对话框。
 
     对话框内容区按内容（判定用例条数与最长用例名）计算期望尺寸，
     并限制在当前窗口可用范围内；窗口缩放时实时更新尺寸。
     """
-    available_keys = list(task.case_keys) if task is not None else []
+    if available_keys is None:
+        available_keys = list(task.case_keys) if task is not None else []
+    else:
+        available_keys = list(available_keys)
     available_set = set(available_keys)
     dialog_rule = gate.rule
     dialog_keys = {k for k in gate.case_keys if k in available_set}
@@ -1196,6 +1275,25 @@ def PlanView():
 
     tasks = task_store.get_tasks()
     tasks_by_id = {t.id: t for t in tasks}
+    scripts = script_store.get_scripts()
+    scripts_by_id = {s.id: s for s in scripts}
+    script_keys_cache: dict[str, list[str]] = {}
+
+    def _script_keys(script):
+        if script is None:
+            return None
+        if script.id not in script_keys_cache:
+            script_keys_cache[script.id] = task_cases.script_case_keys(script)
+        return script_keys_cache[script.id]
+
+    def _task_invalid_reason(task):
+        if task.script_id and task.script_id not in scripts_by_id:
+            return "关联脚本不存在"
+        script = scripts_by_id.get(task.script_id) if task.script_id else None
+        return task_cases.task_invalid_reason(
+            task, script, script_keys=_script_keys(script)
+        )
+
     channels = notify_store.get_channels()
     task_names_by_id = {t.id: t.name for t in tasks}
     channel_names_by_id = {c.id: c.name for c in channels}
@@ -1237,6 +1335,13 @@ def PlanView():
     def on_save(e):
         if not draft.name.strip():
             set_show_errors(True)  # 必填项未填写：显示错误提示
+            return
+        invalid_issues = task_cases.plan_task_invalid_issues(draft, tasks, scripts)
+        if invalid_issues:
+            show_message(
+                "计划包含无效任务：\n" + "\n".join(invalid_issues),
+                title="保存失败",
+            )
             return
         if notification_templates_visible(draft, channels):
             if (
@@ -1289,7 +1394,12 @@ def PlanView():
             gate = draft.task_case_gate.get(entry_id) or CaseGate()
             task = tasks_by_id.get(task_id)
             if task is not None:
-                allowed = set(task.case_keys)
+                script = scripts_by_id.get(task.script_id) if task.script_id else None
+                allowed = set(
+                    task_cases.task_effective_case_keys(
+                        task, script, script_keys=_script_keys(script)
+                    )
+                )
                 gate = replace(
                     gate,
                     case_keys=[k for k in gate.case_keys if k in allowed],
@@ -1327,7 +1437,7 @@ def PlanView():
 
     def launch_run(plan):
         try:
-            plan_runner.start_plan_run(plan, tasks)
+            plan_runner.start_plan_run(plan, tasks, scripts)
         except RuntimeError as ex:  # 服务层互斥兜底（界面已先检查）
             show_message(str(ex))
             return
@@ -1340,6 +1450,13 @@ def PlanView():
         plan = plans[index]
         if not plan.task_ids:
             show_message("该计划未选择测试任务。")
+            return
+        invalid_issues = task_cases.plan_run_invalid_issues(plan, tasks, scripts)
+        if invalid_issues:
+            show_message(
+                "计划包含无效任务，无法执行：\n" + "\n".join(invalid_issues),
+                title="无法执行",
+            )
             return
         known_ids = {t.id for t in tasks}
         missing = list(
@@ -1407,6 +1524,16 @@ def PlanView():
         set_draft(plan)
 
     def on_task_add(task_id):
+        task = tasks_by_id.get(task_id)
+        if task is None:
+            return
+        reason = _task_invalid_reason(task)
+        if reason:
+            show_message(
+                f"任务「{task.name}」无有效用例，不能加入测试计划：{reason}",
+                title="无法添加",
+            )
+            return
         previous_tasks = plan_service.plan_tasks(draft, tasks)
         new_plan, _ = plan_service.add_task_entry(draft, task_id)
         apply_plan_tasks(new_plan, previous_tasks)
@@ -1502,12 +1629,26 @@ def PlanView():
             new_draft.task_case_gate = new_draft.normalized_task_case_gate()
             set_draft(new_draft)
 
+        task = tasks_by_id.get(task_id)
+        script = (
+            scripts_by_id.get(task.script_id)
+            if task is not None and task.script_id
+            else None
+        )
+        available_keys = (
+            task_cases.task_effective_case_keys(
+                task, script, script_keys=_script_keys(script)
+            )
+            if task is not None
+            else []
+        )
         _open_case_gate_dialog(
             ft.context.page,
-            tasks_by_id.get(task_id),
+            task,
             entry_id,
             draft.task_case_gate.get(entry_id) or CaseGate(),
             on_save,
+            available_keys=available_keys,
         )
 
     def on_notify_toggle(e):
@@ -1826,6 +1967,7 @@ def PlanView():
                 mode_menu_open=mode_menu_open,
                 on_mode_menu_open_change=set_mode_menu_open,
                 task_panel_height=task_panel_height,
+                scripts=scripts,
             )
         )
     elif not plans:

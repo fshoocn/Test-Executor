@@ -79,3 +79,34 @@ def test_cases_table_enables_batch_rendering(monkeypatch):
     script_view._cases_table(Script(name="S"), [], lambda _: None)
 
     assert kwargs["render_batch_size"] == 200
+
+
+def test_script_item_shows_reparse_and_update_path_buttons(monkeypatch):
+    """展开的脚本项提供更新路径与重新解析操作，并回调对应脚本索引。"""
+    monkeypatch.setattr(
+        script_view, "_cases_table", lambda *args, **kwargs: ft.Text("table")
+    )
+    calls = []
+    script = Script(name="S", cases=[SingleCase(name="case_a")])
+    item = script_view._script_item(
+        2,
+        script,
+        lambda *args: None,
+        [],
+        lambda _: None,
+        lambda _: None,
+        expanded=True,
+        on_reparse=lambda index: calls.append(("reparse", index)),
+        on_update_path=lambda index: calls.append(("update", index)),
+    )
+
+    path_row = item.content.controls[0]
+    buttons = {
+        button.content.value: button
+        for button in path_row.controls
+        if type(button).__name__ == "Button"
+    }
+    assert {"更新路径", "重新解析", "删除"} <= set(buttons)
+    buttons["更新路径"].on_click(None)
+    buttons["重新解析"].on_click(None)
+    assert calls == [("update", 2), ("reparse", 2)]

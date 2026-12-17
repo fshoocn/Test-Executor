@@ -1,9 +1,24 @@
 """脚本数据持久化与实体序列化的测试。"""
 
+from dataclasses import replace
 from pathlib import Path
 
-from models import CaseSet, ParamKind, PytestOption, Script, SingleCase, TestResult
-from services import script_store
+import pytest
+
+from models import (
+    CaseGate,
+    CaseMode,
+    CaseSet,
+    FailureAction,
+    ParamKind,
+    PytestOption,
+    Script,
+    SingleCase,
+    Task,
+    TestPlan,
+    TestResult,
+)
+from services import plan_store, script_store, task_store
 from services.json_store import JsonListStore
 
 
@@ -207,3 +222,136 @@ def test_rename_script_updates_task_references(tmp_path, monkeypatch):
     t_ref, t_other = task_store.get_tasks()
     assert (t_ref.script_name, t_ref.script_path) == ("smoke-v2", str(script.path))
     assert (t_other.script_name, t_other.script_path) == ("other", "x")  # 无关任务不受影响
+
+
+def test_validate_update_path_checks_type_duplicate_and_existence(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        script_store, "_store", JsonListStore(tmp_path / "scripts.json", Script.from_dict)
+    )
+    source = tmp_path / "a"
+    target = tmp_path / "b"
+    other = tmp_path / "c"
+    for folder in (source, target, other):
+        folder.mkdir()
+    cfg = tmp_path / "x.cfg"
+    cfg.write_text("", encoding="utf-8")
+    s1 = Script(name="a", path=source)
+    s2 = Script(name="b", path=target)
+    script_store.add_script(s1)
+    script_store.add_script(s2)
+
+    assert script_store.validate_update_path(s1.id, other) == other
+    with pytest.raises(ValueError, match="已被脚本"):
+        script_store.validate_update_path(s1.id, target)
+    with pytest.raises(ValueError, match="不存在"):
+        script_store.validate_update_path(s1.id, tmp_path / "missing")
+    with pytest.raises(ValueError, match="类型"):
+        script_store.validate_update_path(s1.id, cfg)
+
+
+def _script_with_cases(name, case_names, path):
+    return Script(
+        name=name,
+        path=path,
+        cases=[
+            CaseSet(
+                title="t.py",
+                cases=[SingleCase(name=case_name) for case_name in case_names],
+            )
+        ],
+    )
+
+
+def test_apply_script_update_removes_or_deletes_missing_tasks_and_cleans_gates(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        script_store, "_store", JsonListStore(tmp_path / "scripts.json", Script.from_dict)
+    )
+    monkeypatch.setattr(
+        task_store, "_store", JsonListStore(tmp_path / "tasks.json", Task.from_dict)
+    )
+    monkeypatch.setattr(
+        plan_store, "_store", JsonListStore(tmp_path / "plans.json", TestPlan.from_dict)
+    )
+    old_path = tmp_path / "old"
+    new_path = tmp_path / "new"
+    old_path.mkdir()
+    new_path.mkdir()
+    script = _script_with_cases("s", ["c1", "c2", "c3"], old_path)
+    script_store.add_script(script)
+    remove_task = Task(
+        name="remove",
+        script_id=script.id,
+        script_name="s",
+        script_path=str(old_path),
+        case_mode=CaseMode.SELECTED,
+        case_keys=["t.py/c1", "t.py/c3"],
+    )
+    delete_task = Task(
+        name="delete",
+        script_id=script.id,
+        script_name="s",
+        script_path=str(old_path),
+        case_mode=CaseMode.SELECTED,
+        case_keys=["t.py/c2"],
+    )
+    all_task = Task(
+        name="all",
+        script_id=script.id,
+        script_name="s",
+        script_path=str(old_path),
+        case_mode=CaseMode.ALL,
+    )
+    other = Task(
+        name="other",
+        script_id="other",
+        script_name="x",
+        script_path="x",
+        case_mode=CaseMode.SELECTED,
+        case_keys=["t.py/c1"],
+    )
+    for task in (remove_task, delete_task, all_task, other):
+        task_store.add_task(task)
+    plan_store.add_plan(
+        TestPlan(
+            name="P1",
+            task_ids=[remove_task.id, delete_task.id, all_task.id],
+            task_failure={remove_task.id: FailureAction.CASES},
+            task_case_gate={
+                remove_task.id: CaseGate(case_keys=["t.py/c1", "t.py/c3"])
+            },
+        )
+    )
+    new_script = replace(
+        _script_with_cases("s", ["c1"], new_path), id=script.id
+    )
+
+    missing = script_store.find_missing_task_cases(
+        script, script_store.script_case_keys(new_script)
+    )
+    assert {item.task.id for item in missing} == {remove_task.id, delete_task.id}
+    assert all(item.task.id != all_task.id for item in missing)
+    assert next(item for item in missing if item.task.id == remove_task.id).plan_names == ["P1"]
+
+    with pytest.raises(ValueError, match="需要确认"):
+        script_store.apply_script_update(0, new_script, {})
+
+    script_store.apply_script_update(
+        0,
+        new_script,
+        {remove_task.id: "remove", delete_task.id: "delete"},
+    )
+
+    assert script_store.get_scripts()[0].path == new_path
+    tasks = {task.name: task for task in task_store.get_tasks()}
+    assert set(tasks) == {"remove", "all", "other"}
+    assert tasks["remove"].case_keys == ["t.py/c1"]
+    assert tasks["remove"].script_path == str(new_path)
+    assert tasks["all"].script_path == str(new_path)
+    assert tasks["other"].case_keys == ["t.py/c1"]
+    assert tasks["other"].script_id == "other"
+    saved_plan = plan_store.get_plans()[0]
+    assert saved_plan.task_ids == [remove_task.id, all_task.id]
+    remove_entry = saved_plan.task_entry_ids[0]
+    assert saved_plan.task_case_gate[remove_entry].case_keys == ["t.py/c1"]

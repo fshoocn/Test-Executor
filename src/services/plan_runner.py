@@ -18,6 +18,7 @@ from models import (
     NotificationMode,
     PlanRun,
     RunStatus,
+    Script,
     Task,
     TaskParam,
     TaskResult,
@@ -30,6 +31,7 @@ from services import (
     plan_service,
     run_control,
     run_store,
+    task_cases,
     task_executors,
 )
 
@@ -141,18 +143,30 @@ def _failure_policy_text(plan: TestPlan, task_id: str, action: FailureAction) ->
     return f"指定用例{rule}才继续（已选 {count} 条）"
 
 
-def start_plan_run(plan: TestPlan, all_tasks: list[Task]) -> PlanRun:
+def start_plan_run(
+    plan: TestPlan,
+    all_tasks: list[Task],
+    all_scripts: list[Script] | None = None,
+) -> PlanRun:
     """发起一次计划执行（后台线程），返回运行记录。
 
     已有计划正在执行时抛 :class:`RuntimeError`（互斥在服务层保证，
     界面入口的提示只是用户体验，不是唯一防线）。
 
+    计划包含无有效用例的任务或无效判定用例配置时在服务层拒绝执行；
     计划引用但已不存在的任务不静默丢弃：保留占位（None）并随执行
     标记为失败，结果中可见。
     """
     with _start_lock:
         if run_store.is_running():
             raise RuntimeError("已有计划正在执行，请等待完成后再发起")
+        if all_scripts is None:
+            from services import script_store
+
+            all_scripts = script_store.get_scripts()
+        issues = task_cases.plan_run_invalid_issues(plan, all_tasks, all_scripts)
+        if issues:
+            raise RuntimeError("测试计划包含无效任务：\n" + "\n".join(issues))
         plan.sync_task_entry_ids()
         by_id = {t.id: t for t in all_tasks}
         ordered: list[Task | None] = [by_id.get(tid) for tid in plan.task_ids]

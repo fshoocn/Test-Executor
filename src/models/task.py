@@ -15,6 +15,13 @@ class ParamSource(str, Enum):
     OPTION = "option"  # pytest 命令行选项：追加到 pytest 命令行
 
 
+class CaseMode(str, Enum):
+    """任务执行用例的范围模式。"""
+
+    ALL = "all"  # 执行脚本当前全部用例（动态跟随脚本变化）
+    SELECTED = "selected"  # 仅执行 case_keys 中勾选的用例
+
+
 class ParamKind(str, Enum):
     """参数的形式。"""
 
@@ -84,8 +91,19 @@ class Task:
     script_name: str = ""  # 关联脚本的名字（冗余保存，脚本删除后仍可识别）
     script_path: str = ""  # 关联脚本的路径（在 script_store 中定位脚本）
     case_keys: list[str] = field(default_factory=list)  # 筛选的用例（"文件/类/用例名"）
+    case_mode: CaseMode | None = None  # 用例范围：全部用例 / 仅勾选用例
     params: list[TaskParam] = field(default_factory=list)
     timeout_s: int | None = None  # 执行超时（秒）；None/0=不限制
+
+    def __post_init__(self) -> None:
+        if self.case_mode is None:
+            # 未显式指定时按旧数据形态推断：无 key 视为全部用例，有 key 视为筛选。
+            self.case_mode = CaseMode.ALL if not self.case_keys else CaseMode.SELECTED
+        elif not isinstance(self.case_mode, CaseMode):
+            try:
+                self.case_mode = CaseMode(self.case_mode)
+            except ValueError:
+                self.case_mode = CaseMode.SELECTED
 
     @property
     def effective_timeout_s(self) -> int:
@@ -101,6 +119,7 @@ class Task:
             "script_name": self.script_name,
             "script_path": self.script_path,
             "case_keys": list(self.case_keys),
+            "case_mode": self.case_mode.value,
             "params": [p.to_dict() for p in self.params],
             "timeout_s": self.timeout_s,
         }
@@ -112,6 +131,12 @@ class Task:
             timeout_s = int(timeout_s) if timeout_s is not None else None
         except (TypeError, ValueError):
             timeout_s = None
+        raw_mode = data.get("case_mode")
+        case_mode: CaseMode | None
+        try:
+            case_mode = CaseMode(raw_mode) if raw_mode is not None else None
+        except ValueError:
+            case_mode = None
         return cls(
             id=data.get("id") or new_id(),
             name=data.get("name", ""),
@@ -120,6 +145,7 @@ class Task:
             script_name=data.get("script_name", ""),
             script_path=data.get("script_path", ""),
             case_keys=list(data.get("case_keys", [])),
+            case_mode=case_mode,
             params=[TaskParam.from_dict(p) for p in data.get("params", [])],
             timeout_s=timeout_s,
         )

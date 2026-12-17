@@ -8,6 +8,7 @@ import pytest
 
 from models import (
     CaseGate,
+    CaseMode,
     CasePassRule,
     ExecResult,
     FailureAction,
@@ -628,6 +629,20 @@ def test_start_plan_run_refuses_concurrent_run(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="已有计划正在执行"):
         plan_runner.start_plan_run(TestPlan(name="P", task_ids=[]), [])
+
+
+def test_start_plan_run_rejects_task_without_cases(tmp_path, monkeypatch):
+    """服务层执行前校验：筛选用例为空的任务不能发起执行。"""
+    _fresh_store(tmp_path, monkeypatch)
+    task = Task(
+        name="T1",
+        case_mode=CaseMode.SELECTED,
+        case_keys=[],
+    )
+    plan = TestPlan(name="P", task_ids=[task.id])
+
+    with pytest.raises(RuntimeError, match="包含无效任务"):
+        plan_runner.start_plan_run(plan, [task], [])
 
 
 def test_unexpected_thread_error_marks_run_failed(tmp_path, monkeypatch):

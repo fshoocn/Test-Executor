@@ -9,7 +9,8 @@ from pathlib import Path
 import flet as ft
 import flet_shadcn_ui as shad
 
-from models import ParamKind, ParamSource, Task, TaskParam
+from models import CaseMode, ParamKind, ParamSource, Task, TaskParam
+from models.case import count_cases
 from services import app_log, pytest_options, script_store, task_store
 from services.case_filter import (
     CaseItem,
@@ -214,51 +215,163 @@ def _option_add_row(draft, discovered, discovering, cb, error=""):
 def _task_form(
     title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets,
     discovered, discovering, discover_error, timeout_text, show_errors, cb,
+    *, all_case_count: int | None = None,
 ):
     """新增/编辑任务的表单。"""
     script_index = _find_script_index(scripts, draft)
-
+    if all_case_count is None:
+        all_case_count = (
+            count_cases(scripts[script_index].cases)
+            if script_index is not None
+            else 0
+        )
     param_rows = [_param_row(i, p, cb) for i, p in enumerate(draft.params)]
+    is_all_mode = draft.case_mode == CaseMode.ALL
 
-    # 用例选择/展示：DataTable（复选框多选、文本列自适应、溢出横向滚动）
-    if visible_items:
-        case_box = DataTable(
-            columns=[
-                TableColumn("用例名", "key", width=_CASE_COL_NAME_WIDTH, fill=True),
-                TableColumn("标签", "tags", width=_CASE_COL_TAG_WIDTH),
-                TableColumn("描述", "desc", width=200, fill=True),
-            ],
-            rows=[
-                TableRow(
-                    key=it.key,
-                    values={
-                        "key": it.key,
-                        "tags": ", ".join(it.tags),
-                        "desc": it.description,
-                    },
+    case_controls: list[ft.Control] = [
+        section_title("用例范围"),
+        ft.Row(
+            [
+                Checkbox(
+                    label="执行全部用例（动态跟随脚本，新增用例自动包含）",
+                    value=is_all_mode,
+                    on_change=cb["case_mode"],
                 )
-                for it in visible_items
             ],
-            selectable=True,
-            selected_keys=draft.case_keys,
-            on_select_change=cb["case_select"],
-            height=320,
+            tight=True,
+        ),
+    ]
+
+    if is_all_mode:
+        case_controls.append(
+            shad.Card(
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            f"将执行脚本当前全部用例（共 {all_case_count} 条）",
+                            size=14,
+                            weight=ft.FontWeight.W_500,
+                        ),
+                        ft.Text(
+                            "新增用例会自动包含；不逐条勾选用例，也不占用任务用例列表。",
+                            size=12,
+                            color=ft.Colors.GREY,
+                        ),
+                    ],
+                    spacing=4,
+                ),
+                height=110,
+                padding=12,
+            )
         )
     else:
-        case_box = shad.Card(
-            content=ft.Column(
-                [
-                    ft.Text(
-                        "请选择脚本后筛选用例" if not all_case_keys else "没有匹配的用例",
-                        color=ft.Colors.GREY,
-                    )
+        # 用例选择/展示：DataTable（复选框多选、文本列自适应、溢出横向滚动）
+        if visible_items:
+            case_box = DataTable(
+                columns=[
+                    TableColumn("用例名", "key", width=_CASE_COL_NAME_WIDTH, fill=True),
+                    TableColumn("标签", "tags", width=_CASE_COL_TAG_WIDTH),
+                    TableColumn("描述", "desc", width=200, fill=True),
                 ],
-                spacing=4,
-            ),
-            expand=True,
-            height=320,
-            padding=10,
+                rows=[
+                    TableRow(
+                        key=it.key,
+                        values={
+                            "key": it.key,
+                            "tags": ", ".join(it.tags),
+                            "desc": it.description,
+                        },
+                    )
+                    for it in visible_items
+                ],
+                selectable=True,
+                selected_keys=draft.case_keys,
+                on_select_change=cb["case_select"],
+                height=320,
+                render_batch_size=200,
+            )
+        else:
+            case_box = shad.Card(
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            "请选择脚本后筛选用例" if not all_case_keys else "没有匹配的用例",
+                            color=ft.Colors.GREY,
+                        )
+                    ],
+                    spacing=4,
+                ),
+                expand=True,
+                height=320,
+                padding=10,
+            )
+        case_controls.extend(
+            [
+                ft.Row(
+                    [
+                        Input(
+                            label="用例筛选（name:/set:/desc:/tag: 前缀、* ? 通配符、空格组合）",
+                            value=filters["case"],
+                            expand=True,
+                            on_change=cb["case_search"],
+                        ),
+                        Select(
+                            label="标签",
+                            value=filters["tag"] or "__all__",
+                            options=[
+                                shad.SelectOption(value="__all__", text="全部标签"),
+                                *[shad.SelectOption(value=t, text=t) for t in all_tags],
+                            ],
+                            width=160,
+                            on_change=cb["tag_filter"],
+                        ),
+                        btn("全选筛选结果", lambda e: cb["batch"](True)),
+                        btn("清除筛选结果", lambda e: cb["batch"](False)),
+                    ],
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.END,
+                ),
+                ft.Row(
+                    [
+                        Select(
+                            label="测试集合",
+                            value=filters["set"] or "__all__",
+                            options=[
+                                shad.SelectOption(value="__all__", text="全部集合"),
+                                *[shad.SelectOption(value=s, text=s) for s in all_sets],
+                            ],
+                            expand=True,
+                            on_change=cb["set_filter"],
+                        ),
+                        Input(
+                            label="测试描述筛选（* ? 通配符）",
+                            value=filters["desc"],
+                            expand=True,
+                            on_change=cb["desc_search"],
+                        ),
+                    ],
+                    spacing=10,
+                ),
+                ft.Row(
+                    [
+                        shad.Badge(
+                            f"已选 {len(draft.case_keys)} / {len(all_case_keys)} 条用例",
+                            variant=shad.BadgeVariant.SECONDARY,
+                        )
+                    ],
+                    tight=True,
+                ),
+            ]
         )
+        if not draft.case_keys:
+            case_controls.append(
+                ft.Text(
+                    "未选择任何用例：任务可以保存，但不会出现在测试计划的可选任务中。",
+                    size=12,
+                    color=ft.Colors.RED,
+                )
+            )
+        case_controls.append(case_box)
 
     return ft.Column(
         [
@@ -300,62 +413,7 @@ def _task_form(
                 expand=True,
                 on_change=cb["script"],
             ),
-            section_title("筛选用例"),
-            ft.Row(
-                [
-                    Input(
-                        label="用例筛选（name:/set:/desc:/tag: 前缀、* ? 通配符、空格组合）",
-                        value=filters["case"],
-                        expand=True,
-                        on_change=cb["case_search"],
-                    ),
-                    Select(
-                        label="标签",
-                        value=filters["tag"] or "__all__",
-                        options=[
-                            shad.SelectOption(value="__all__", text="全部标签"),
-                            *[shad.SelectOption(value=t, text=t) for t in all_tags],
-                        ],
-                        width=160,
-                        on_change=cb["tag_filter"],
-                    ),
-                    btn("全选筛选结果", lambda e: cb["batch"](True)),
-                    btn("清除筛选结果", lambda e: cb["batch"](False)),
-                ],
-                spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.END,
-            ),
-            ft.Row(
-                [
-                    Select(
-                        label="测试集合",
-                        value=filters["set"] or "__all__",
-                        options=[
-                            shad.SelectOption(value="__all__", text="全部集合"),
-                            *[shad.SelectOption(value=s, text=s) for s in all_sets],
-                        ],
-                        expand=True,
-                        on_change=cb["set_filter"],
-                    ),
-                    Input(
-                        label="测试描述筛选（* ? 通配符）",
-                        value=filters["desc"],
-                        expand=True,
-                        on_change=cb["desc_search"],
-                    ),
-                ],
-                spacing=10,
-            ),
-            ft.Row(
-                [
-                    shad.Badge(
-                        f"已选 {len(draft.case_keys)} / {len(all_case_keys)} 条用例",
-                        variant=shad.BadgeVariant.SECONDARY,
-                    )
-                ],
-                tight=True,
-            ),
-            case_box,
+            *case_controls,
             section_title("执行参数（默认值；测试计划中可覆盖）"),
             *([] if is_canoe_script(draft.script_path) else [_option_add_row(draft, discovered, discovering, cb, discover_error)]),
             *param_rows,
@@ -393,17 +451,24 @@ def TaskView():
 
     case_items: list[CaseItem] = []
     script_options: list = []  # 当前脚本的 pytest 选项（导入时已解析，直接可用）
+    all_case_count = 0
+    selected_mode = draft is not None and draft.case_mode == CaseMode.SELECTED
     if draft is not None:
         idx = _find_script_index(scripts, draft)
         if idx is not None:
-            case_items = iter_cases(scripts[idx].cases)
+            all_case_count = count_cases(scripts[idx].cases)
             stored = scripts[idx].options
             script_options = list(stored) if stored is not None else list(discovered)
+            if draft.case_mode == CaseMode.SELECTED:
+                case_items = iter_cases(scripts[idx].cases)
     all_case_keys = [it.key for it in case_items]
-    visible_items, all_tags, all_sets = filter_cases(
-        case_items,
-        {"case": case_query, "set": set_filter, "desc": desc_query, "tag": tag_filter},
-    )
+    if selected_mode:
+        visible_items, all_tags, all_sets = filter_cases(
+            case_items,
+            {"case": case_query, "set": set_filter, "desc": desc_query, "tag": tag_filter},
+        )
+    else:
+        visible_items, all_tags, all_sets = [], [], []
     visible_case_keys = [it.key for it in visible_items]
 
     def on_search(e):
@@ -444,7 +509,7 @@ def TaskView():
         set_timeout_text("")
         set_discovered([])
         set_discover_error("")
-        set_draft(Task())
+        set_draft(Task(case_mode=CaseMode.SELECTED))
 
     async def start_edit(index):
         task = tasks[index]
@@ -560,6 +625,10 @@ def TaskView():
         # DataTable 多选回调：整组替换已选用例（保持排序稳定）
         set_draft(replace(draft, case_keys=sorted(set(keys))))
 
+    def on_case_mode(e):
+        mode = CaseMode.ALL if e.control.value else CaseMode.SELECTED
+        set_draft(replace(draft, case_mode=mode, case_keys=[]))
+
     def on_batch(checked):
         keys = set(draft.case_keys)
         if checked:
@@ -640,6 +709,7 @@ def TaskView():
         "field": on_field,
         "timeout_change": on_timeout_change,
         "script": on_script_select,
+        "case_mode": on_case_mode,
         "case_select": on_case_select,
         "batch": on_batch,
         "case_search": on_case_search,
@@ -666,6 +736,17 @@ def TaskView():
         for i, t in enumerate(tasks)
         if not q or q in t.name or q in t.description or q in t.script_name
     ]
+    scripts_by_id = {script.id: script for script in scripts}
+
+    def _task_case_count_text(task: Task) -> str:
+        if task.case_mode == CaseMode.ALL:
+            script = scripts_by_id.get(task.script_id)
+            return (
+                f"全部（{count_cases(script.cases)}）"
+                if script is not None
+                else "全部"
+            )
+        return str(len(task.case_keys))
 
     content: list[ft.Control] = [
         ft.Row(
@@ -699,6 +780,7 @@ def TaskView():
                 timeout_text,
                 show_errors,
                 cb,
+                all_case_count=all_case_count,
             )
         )
     elif not tasks:
@@ -738,7 +820,7 @@ def TaskView():
                             "name": t.name,
                             "desc": t.description,
                             "script": t.script_name or "-",
-                            "count": str(len(t.case_keys)),
+                            "count": _task_case_count_text(t),
                             "params": ", ".join(_param_summary(p) for p in t.params),
                         },
                         data=i,
