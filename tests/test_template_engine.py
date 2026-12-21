@@ -2,7 +2,7 @@
 
 import pytest
 
-from services.template_engine import TemplateError, render
+from services.common.template_engine import TemplateError, render
 
 
 def test_plain_text_untouched():
@@ -128,7 +128,7 @@ def test_syntax_error_raises():
 def test_default_template_renders():
     """models 里的默认模板必须能用示例变量渲染通过。"""
     from models import DEFAULT_PLAN_TEMPLATE
-    from services import notify_service
+    from services.notify import notify_service
 
     out = render(DEFAULT_PLAN_TEMPLATE, notify_service.sample_context())
     assert "测试计划结束" in out
@@ -139,7 +139,7 @@ def test_default_template_renders():
 def test_start_and_task_default_templates_render():
     """开始模板和任务模板必须包含计划、进度、统计和日志关键信息。"""
     from models import DEFAULT_START_TEMPLATE, DEFAULT_TASK_TEMPLATE
-    from services import notify_service
+    from services.notify import notify_service
 
     start_out = render(DEFAULT_START_TEMPLATE, notify_service.sample_start_context())
     assert "测试计划开始" in start_out

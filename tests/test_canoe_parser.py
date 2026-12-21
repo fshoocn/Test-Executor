@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from models import CaseSet, SingleCase
-from services import canoe_parser
-from services.canoe_parser import (
+from services.canoe import canoe_parser
+from services.canoe.canoe_parser import (
     NoTestDataError,
     _build_script,
     parse_canoe_cfg,
@@ -273,7 +273,7 @@ def _install_fake_py_canoe(
 
 def test_parse_opens_with_gui_and_refuses_unloaded_config(monkeypatch):
     """启用 COM 事件可见打开；加载未就绪时报错，绝不读取残缺用例数据。"""
-    from services import canoe_parser
+    from services.canoe import canoe_parser
 
     get_app = _install_fake_py_canoe(monkeypatch, opened=False)
     monkeypatch.setattr(canoe_parser, "OPEN_GRACE_S", 0)
@@ -289,7 +289,7 @@ def test_parse_opens_with_gui_and_refuses_unloaded_config(monkeypatch):
 
 def test_parse_reads_after_load_completes_in_grace(monkeypatch):
     """open 超时但工程随后就绪（FullName 就位）时照常解析。"""
-    from services import canoe_parser
+    from services.canoe import canoe_parser
 
     get_app = _install_fake_py_canoe(
         monkeypatch,
@@ -369,7 +369,7 @@ def test_parse_refuses_to_hijack_running_canoe_with_other_project(monkeypatch):
 
 def test_wait_configuration_loaded_uses_configuration_full_name(monkeypatch):
     """不能把 CANoe Application.FullName（可执行文件路径）误当成配置路径。"""
-    from services import canoe_parser
+    from services.canoe import canoe_parser
 
     target = Path("demo.cfg")
     app = SimpleNamespace(
@@ -387,7 +387,7 @@ def test_wait_configuration_loaded_uses_configuration_full_name(monkeypatch):
 
 def test_parse_quits_canoe_even_on_failure(monkeypatch):
     """解析失败（未加载完成）也必须退出 CANoe，不能残留占用 COM 口。"""
-    from services import canoe_parser
+    from services.canoe import canoe_parser
 
     get_app = _install_fake_py_canoe(monkeypatch, opened=False)
     monkeypatch.setattr(canoe_parser, "OPEN_GRACE_S", 0)

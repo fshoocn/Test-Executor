@@ -13,8 +13,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from models import CaseMode, Script, Task, TestPlan
-from services import paths, plan_store, script_importers, task_store
-from services.json_store import JsonListStore
+from services.common import paths
+from services.common.json_store import JsonListStore
+from services.plans import plan_store
+from services.scripts import script_importers
+from services.tasks import task_store
 
 DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "scripts.json"
@@ -133,7 +136,7 @@ class TaskMissingCases:
 
 def script_case_keys(script: Script) -> list[str]:
     """脚本用例树摊平后的全部叶子用例 key。"""
-    from services.case_filter import iter_cases
+    from services.scripts.case_filter import iter_cases
 
     return [item.key for item in iter_cases(script.cases)]
 

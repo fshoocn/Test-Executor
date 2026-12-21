@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import sys
 
-from services import app_log
+from services.common import app_log
 
 logger = app_log.get_logger(__name__)
 
@@ -70,7 +70,7 @@ def _acquire_win32_mutex(app_name: str) -> bool:
 def _acquire_lockfile(app_name: str) -> None:
     """锁文件回退（pywin32 不可用 / 非 Windows）：锁随进程退出自动释放。"""
     global _lock_handle, _backend
-    from services import paths
+    from services.common import paths
 
     lock_file = paths.DATA_DIR / ".instance.lock"
     lock_file.parent.mkdir(parents=True, exist_ok=True)

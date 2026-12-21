@@ -8,7 +8,7 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from services import paths
+from services.common import paths
 
 LOG_FILE = paths.DATA_DIR / "logs" / "app.log"
 _FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"

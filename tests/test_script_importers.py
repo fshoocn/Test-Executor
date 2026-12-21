@@ -1,7 +1,7 @@
 """脚本导入器的测试：pytest 导入时一次解析好自定义选项。"""
 
 from models import PytestOption, Script
-from services import pytest_options, script_importers
+from services.scripts import pytest_options, script_importers
 
 
 def test_pytest_import_discovers_options(monkeypatch, tmp_path):

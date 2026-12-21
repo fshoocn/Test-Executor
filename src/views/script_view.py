@@ -6,14 +6,17 @@ import flet as ft
 import flet_shadcn_ui as shad
 
 from models import Case, CaseSet, Script
-from services import app_log, canoe_parser, run_store, script_importers, script_store
-from services.case_tree import (
+from services.canoe import canoe_parser
+from services.common import app_log
+from services.run import run_store
+from services.scripts import script_importers, script_store
+from services.scripts.case_tree import (
     count_cases as _count_cases,
 )
-from services.case_tree import (
+from services.scripts.case_tree import (
     group_keys as _group_keys,
 )
-from services.case_tree import (
+from services.scripts.case_tree import (
     shift_script_keys as _shift_script_keys,
 )
 from views.data_table import DataTable, TableColumn, TableRow

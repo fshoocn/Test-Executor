@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from models import ExecResult, Task
-from services import canoe_parser, canoe_runner
+from services.canoe import canoe_parser, canoe_runner
 
 
 @pytest.fixture(autouse=True)
@@ -295,7 +295,7 @@ def test_run_canoe_task_all_skipped_fails(monkeypatch, tmp_path):
 
 def test_canoe_log_dir_anchored_to_data_dir(monkeypatch, tmp_path):
     """日志目录锚定代码目录 data/，不随启动 CWD 漂移。"""
-    from services import paths
+    from services.common import paths
 
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
     monkeypatch.chdir(tmp_path)  # 模拟从其他目录启动

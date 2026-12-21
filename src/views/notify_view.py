@@ -11,7 +11,8 @@ import flet as ft
 import flet_shadcn_ui as shad
 
 from models import NotificationChannel
-from services import app_log, notifiers, notify_store
+from services.common import app_log
+from services.notify import notifiers, notify_store
 from views.ui_kit import (
     AccordionItem,
     Button,

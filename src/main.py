@@ -1,7 +1,7 @@
 import flet as ft
 import flet_shadcn_ui as shad
 
-from services import app_log, single_instance
+from services.common import app_log, single_instance
 from views import NotifyView, PlanView, ScriptView, TaskView, TestView
 from views.ui_kit import APP_FONT_FAMILY, Button, font_text
 

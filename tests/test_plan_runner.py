@@ -22,7 +22,9 @@ from models import (
     TaskResult,
     TestPlan,
 )
-from services import plan_runner, run_control, run_store, task_executors
+from services.plans import plan_runner
+from services.run import run_control, run_store
+from services.tasks import task_executors
 
 
 @pytest.fixture(autouse=True)
@@ -485,7 +487,7 @@ def _make_pytest_folder(tmp_path: Path) -> Path:
 
 def test_pytest_task_execution(tmp_path, monkeypatch):
     """pytest 任务真实执行：子进程运行并从 JUnit XML 收集结果，产物留档。"""
-    from services import paths
+    from services.common import paths
 
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
     folder = _make_pytest_folder(tmp_path)
@@ -508,7 +510,7 @@ def test_pytest_task_execution(tmp_path, monkeypatch):
 
 def test_pytest_selected_cases_only(tmp_path, monkeypatch):
     """只执行筛选用例（映射为 pytest node id）。"""
-    from services import paths
+    from services.common import paths
 
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
     folder = _make_pytest_folder(tmp_path)
@@ -521,7 +523,7 @@ def test_pytest_selected_cases_only(tmp_path, monkeypatch):
 
 def test_same_script_tasks_keep_independent_case_targets(tmp_path, monkeypatch):
     """同一脚本的不同任务各自只执行本任务勾选的用例，不合并、不互相修改。"""
-    from services import paths
+    from services.common import paths
 
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
     folder = _make_pytest_folder(tmp_path)
@@ -591,7 +593,7 @@ def test_repeated_plan_execution_does_not_mutate_task_cases(tmp_path, monkeypatc
 
 def test_pytest_env_params_injected(tmp_path, monkeypatch):
     """计划内填写的环境变量注入 pytest 进程。"""
-    from services import paths
+    from services.common import paths
 
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
     folder = tmp_path / "env_scripts"
@@ -608,7 +610,7 @@ def test_pytest_env_params_injected(tmp_path, monkeypatch):
 
 def test_pytest_options_passed_to_command_line(tmp_path, monkeypatch):
     """pytest 选项：开关为 true 时追加 --name，键值非空时追加 --name=value，false 不传。"""
-    from services import paths
+    from services.common import paths
 
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path / "data")
     folder = tmp_path / "opt_scripts"

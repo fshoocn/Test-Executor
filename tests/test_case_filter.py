@@ -1,21 +1,21 @@
 """用例筛选（子串/通配符/多维度组合）的测试。"""
 
-from services.case_filter import (
+from services.scripts.case_filter import (
     CaseItem,
 )
-from services.case_filter import (
+from services.scripts.case_filter import (
     filter_cases as _filter_cases,
 )
-from services.case_filter import (
+from services.scripts.case_filter import (
     is_canoe_script as _is_canoe_script,
 )
-from services.case_filter import (
+from services.scripts.case_filter import (
     match_filter as _match_filter,
 )
-from services.case_filter import (
+from services.scripts.case_filter import (
     match_set as _match_set,
 )
-from services.case_filter import (
+from services.scripts.case_filter import (
     selected_case_items as _selected_case_items,
 )
 

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from models import NotificationChannel, PlanRun, RunStatus, TaskResult
-from services import notifiers, notify_service, notify_store
+from services.notify import notifiers, notify_service, notify_store
 
 
 def _sample_run() -> PlanRun:
@@ -349,7 +349,7 @@ def test_feishu_webhook_sends_text_message(monkeypatch):
     )
     notifier = notifiers.create_notifier(channel)
     ctx = {"passed": 7}
-    from services.template_engine import render
+    from services.common.template_engine import render
     notifier.send(channel, render("通过 {{ passed }}", ctx))
 
     assert captured["url"].endswith("/hook/abc")

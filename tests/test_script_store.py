@@ -18,8 +18,10 @@ from models import (
     TestPlan,
     TestResult,
 )
-from services import plan_store, script_store, task_store
-from services.json_store import JsonListStore
+from services.common.json_store import JsonListStore
+from services.plans import plan_store
+from services.scripts import script_store
+from services.tasks import task_store
 
 
 def _sample_script() -> Script:
@@ -160,7 +162,8 @@ def test_saving_import_refreshes_options(tmp_path, monkeypatch):
 def test_delete_script_cascades_tasks_and_plans(tmp_path, monkeypatch):
     """删除脚本时，引用它的任务和包含这些任务的计划一并删除，无关的保留。"""
     from models import Task, TestPlan
-    from services import plan_store, task_store
+    from services.plans import plan_store
+    from services.tasks import task_store
 
     monkeypatch.setattr(
         script_store, "_store", JsonListStore(tmp_path / "scripts.json", Script.from_dict)
@@ -198,7 +201,8 @@ def test_rename_script_updates_task_references(tmp_path, monkeypatch):
     from dataclasses import replace
 
     from models import Task, TestPlan
-    from services import plan_store, task_store
+    from services.plans import plan_store
+    from services.tasks import task_store
 
     monkeypatch.setattr(
         script_store, "_store", JsonListStore(tmp_path / "scripts.json", Script.from_dict)

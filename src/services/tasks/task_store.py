@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 from models import Task
-from services import paths, plan_store
-from services.json_store import JsonListStore
-from services.store_utils import ensure_unique_name
+from services.common import paths
+from services.common.json_store import JsonListStore
+from services.common.store_utils import ensure_unique_name
+from services.plans import plan_store
 
 DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "tasks.json"

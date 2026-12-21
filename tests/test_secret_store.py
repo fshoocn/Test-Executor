@@ -2,7 +2,7 @@
 
 import pytest
 
-from services import secret_store
+from services.common import secret_store
 
 
 def test_plaintext_passthrough_without_dpapi(monkeypatch):

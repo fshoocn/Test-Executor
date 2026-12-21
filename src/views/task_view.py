@@ -11,8 +11,9 @@ import flet_shadcn_ui as shad
 
 from models import CaseMode, ParamKind, ParamSource, Task, TaskParam
 from models.case import count_cases
-from services import app_log, pytest_options, script_store, task_store
-from services.case_filter import (
+from services.common import app_log
+from services.scripts import pytest_options, script_store
+from services.scripts.case_filter import (
     CaseItem,
     filter_cases,
     is_canoe_script,
@@ -20,6 +21,7 @@ from services.case_filter import (
     match_filter,
     selected_case_items,
 )
+from services.tasks import task_store
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     PARAM_KIND_OPTIONS,

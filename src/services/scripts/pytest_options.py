@@ -17,7 +17,7 @@ from pathlib import Path
 
 from models import ParamKind
 from models.script import PytestOption  # noqa: F401  # 兼容旧导入路径（实体已移至 models）
-from services import app_log, python_runtime
+from services.common import app_log, python_runtime
 
 logger = app_log.get_logger(__name__)
 

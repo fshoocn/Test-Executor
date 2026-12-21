@@ -5,7 +5,7 @@ import flet as ft
 import flet_shadcn_ui as shad
 
 from models import RunStatus
-from services import run_control, run_store
+from services.run import run_control, run_store
 from views.data_table import DataTable, TableColumn, TableRow
 from views.ui_kit import (
     AdaptiveDialog,

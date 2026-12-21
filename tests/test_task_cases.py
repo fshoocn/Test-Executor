@@ -12,7 +12,7 @@ from models import (
     Task,
     TestPlan,
 )
-from services import task_cases
+from services.tasks import task_cases
 
 
 def _script(case_names=("c1", "c2")):

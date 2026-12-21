@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from models import PlanRun
-from services import run_store
+from services.run import run_store
 
 
 def _fresh(monkeypatch, tmp_path):

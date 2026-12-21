@@ -37,7 +37,8 @@ from collections.abc import Callable
 from datetime import datetime
 
 from models import NotificationChannel, PlanRun, RunStatus, TaskResult
-from services import app_log, notifiers, notify_store, template_engine
+from services.common import app_log, template_engine
+from services.notify import notifiers, notify_store
 
 logger = app_log.get_logger(__name__)
 

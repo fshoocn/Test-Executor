@@ -15,8 +15,8 @@ from models import (
     TaskParam,
     TestPlan,
 )
-from services import plan_service, plan_store
-from services.json_store import JsonListStore
+from services.common.json_store import JsonListStore
+from services.plans import plan_service, plan_store
 
 
 def _sample_plan() -> TestPlan:

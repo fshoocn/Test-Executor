@@ -37,7 +37,8 @@ from datetime import datetime
 from pathlib import Path
 
 from models import ExecResult, TestResult
-from services import app_log, paths, run_control
+from services.common import app_log, paths
+from services.run import run_control
 
 logger = app_log.get_logger(__name__)
 
@@ -59,7 +60,7 @@ def run_canoe_task(task, params, plan_log) -> ExecResult:
 
     返回 ExecResult；成功 = 无失败且有通过（跳过的未勾选用例不计）。
     """
-    from services.canoe_parser import create_canoe_session, quit_canoe  # 延迟导入，避免非 CANoe 任务也加载 COM
+    from services.canoe.canoe_parser import create_canoe_session, quit_canoe  # 延迟导入，避免非 CANoe 任务也加载 COM
 
     cfg = task.script_path
     slog, log_file = _session_logger(task, plan_log)
@@ -173,7 +174,7 @@ def _ensure_canoe_idle(slog: Log) -> bool:
     探测拉起 CANoe）：正在运行时返回 False（调用方中止任务并提示用户
     先关闭）；没有运行中的 CANoe 时返回 True。
     """
-    from services.canoe_parser import _canoe_running
+    from services.canoe.canoe_parser import _canoe_running
 
     if _canoe_running():
         slog("!! 检测到 CANoe 正在运行：不关闭、不修改用户的 CANoe 会话，任务中止")

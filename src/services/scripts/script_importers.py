@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from models import Script
-from services import app_log, canoe_parser, pytest_parser
+from services.canoe import canoe_parser
+from services.common import app_log
+from services.scripts import pytest_parser
 
 logger = app_log.get_logger(__name__)
 
@@ -66,7 +68,7 @@ def _parse_pytest_with_options(folder: Path) -> Script:
     随脚本保存；任务编辑时直接使用，无需再手动“发现选项”。
     发现失败不阻塞用例导入（``options`` 留 None，任务编辑时自动补解析）。
     """
-    from services import pytest_options
+    from services.scripts import pytest_options
 
     script = pytest_parser.parse_pytest_folder(folder)
     try:

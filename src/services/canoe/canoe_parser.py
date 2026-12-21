@@ -19,7 +19,7 @@ from pathlib import Path
 
 from models import CaseSet, Script, SingleCase
 from models.case import Case, count_cases
-from services import app_log
+from services.common import app_log
 
 logger = app_log.get_logger(__name__)
 

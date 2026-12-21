@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from models import ParamKind
-from services.pytest_options import (
+from services.scripts.pytest_options import (
     available_options,
     expand_time_variables,
     grouped_options,
@@ -55,7 +55,8 @@ def test_no_custom_options_section_returns_empty():
 def test_discover_raises_when_conftest_fails_to_load(monkeypatch):
     """pytest 9 对 conftest 加载失败只发告警（返回码仍为 0）：不得当作
     “无自定义选项”，必须报错并提取底层原因（如脚本依赖缺失）。"""
-    from services import pytest_options, python_runtime
+    from services.common import python_runtime
+    from services.scripts import pytest_options
 
     monkeypatch.setattr(python_runtime, "pytest_python", lambda: "python")
     calls = []

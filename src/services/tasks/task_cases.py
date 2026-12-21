@@ -9,8 +9,8 @@
 from __future__ import annotations
 
 from models import CaseMode, FailureAction, Script, Task, TestPlan
-from services import plan_service
-from services.case_filter import iter_cases
+from services.plans import plan_service
+from services.scripts.case_filter import iter_cases
 
 
 def script_case_keys(script: Script | None) -> list[str]:

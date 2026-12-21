@@ -4,15 +4,12 @@
 路径，否则打包运行时数据会散落到临时解包目录（onefile）而丢失。
 """
 
-from services import (
-    notify_store,
-    paths,
-    plan_store,
-    python_runtime,
-    run_store,
-    script_store,
-    task_store,
-)
+from services.common import paths, python_runtime
+from services.notify import notify_store
+from services.plans import plan_store
+from services.run import run_store
+from services.scripts import script_store
+from services.tasks import task_store
 
 
 def test_all_stores_anchored_to_paths_data_dir():

@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from models import TestPlan
-from services import paths
-from services.json_store import JsonListStore
+from services.common import paths
+from services.common.json_store import JsonListStore
 
 DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "plans.json"

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 
-from services import app_log
+from services.common import app_log
 
 logger = app_log.get_logger(__name__)
 

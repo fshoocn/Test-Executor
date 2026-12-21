@@ -3,7 +3,7 @@
 import pytest
 
 from models import Task
-from services.json_store import JsonListStore
+from services.common.json_store import JsonListStore
 
 
 def _fresh(tmp_path, name="items.json"):

@@ -17,15 +17,12 @@ from models import (
     Task,
     TaskParam,
 )
-from services import (
-    canoe_runner,
-    paths,
-    python_runtime,
-    run_control,
-    script_store,
-    task_executors,
-)
-from services.json_store import JsonListStore
+from services.canoe import canoe_runner
+from services.common import paths, python_runtime
+from services.common.json_store import JsonListStore
+from services.run import run_control
+from services.scripts import script_store
+from services.tasks import task_executors
 
 
 @pytest.fixture(autouse=True)

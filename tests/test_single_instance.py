@@ -2,7 +2,7 @@
 
 import pytest
 
-from services import paths, single_instance
+from services.common import paths, single_instance
 
 
 @pytest.fixture(autouse=True)

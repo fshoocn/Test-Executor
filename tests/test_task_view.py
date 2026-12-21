@@ -16,7 +16,7 @@ from models import (
     Task,
     TaskParam,
 )
-from services.case_filter import iter_cases, selected_case_items
+from services.scripts.case_filter import iter_cases, selected_case_items
 from views import task_view
 from views.task_view import _option_add_row
 

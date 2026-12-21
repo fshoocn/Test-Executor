@@ -5,8 +5,10 @@ from dataclasses import replace
 import pytest
 
 from models import NotificationChannel, TestPlan
-from services import notify_store, plan_store, secret_store
-from services.json_store import JsonListStore
+from services.common import secret_store
+from services.common.json_store import JsonListStore
+from services.notify import notify_store
+from services.plans import plan_store
 
 
 @pytest.fixture(autouse=True)

@@ -17,7 +17,7 @@ from models import (
     TaskParam,
     TestPlan,
 )
-from services import plan_service
+from services.plans import plan_service
 from views import plan_view
 
 

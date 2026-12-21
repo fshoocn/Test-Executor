@@ -5,8 +5,9 @@ from dataclasses import replace
 import pytest
 
 from models import CaseMode, FailureAction, ParamKind, ParamSource, Task, TaskParam, TestPlan
-from services import plan_store, task_store
-from services.json_store import JsonListStore
+from services.common.json_store import JsonListStore
+from services.plans import plan_store
+from services.tasks import task_store
 
 
 def _sample_task() -> Task:

@@ -12,9 +12,10 @@ from __future__ import annotations
 from dataclasses import replace
 
 from models import NotificationChannel
-from services import paths, plan_store, secret_store
-from services.json_store import JsonListStore
-from services.store_utils import ensure_unique_name
+from services.common import paths, secret_store
+from services.common.json_store import JsonListStore
+from services.common.store_utils import ensure_unique_name
+from services.plans import plan_store
 
 DATA_DIR = paths.DATA_DIR
 STORE_FILE = DATA_DIR / "notifications.json"

@@ -32,7 +32,9 @@ from models import (
     TaskParam,
     TestResult,
 )
-from services import app_log, paths, pytest_options, python_runtime, run_control
+from services.common import app_log, paths, python_runtime
+from services.run import run_control
+from services.scripts import pytest_options
 
 logger = app_log.get_logger(__name__)
 
@@ -354,7 +356,7 @@ class PytestExecutor:
 
     def _node_id_map(self, folder: Path) -> dict[str, str]:
         """把脚本的用例 key（文件/类/用例名）映射为 pytest node id。"""
-        from services import pytest_parser
+        from services.scripts import pytest_parser
 
         script = pytest_parser.parse_pytest_folder(folder)
         mapping: dict[str, str] = {}
@@ -441,7 +443,9 @@ class CanoeExecutor:
         return bool(path) and Path(path).suffix.lower() == ".cfg"
 
     def run(self, task, params, log) -> ExecResult:
-        from services import canoe_runner, script_store, task_cases
+        from services.canoe import canoe_runner
+        from services.scripts import script_store
+        from services.tasks import task_cases
 
         if task.case_mode == CaseMode.ALL:
             script = (

@@ -14,8 +14,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from services import app_log, paths
-from services.atomic_io import write_json_atomic
+from services.common import app_log, paths
+from services.common.atomic_io import write_json_atomic
 
 logger = app_log.get_logger(__name__)
 SETTINGS_FILE = paths.DATA_DIR / "settings.json"

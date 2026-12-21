@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from models import CaseSet
-from services import script_importers
+from services.scripts import script_importers
 
 
 @dataclass
