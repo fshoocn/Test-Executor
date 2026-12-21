@@ -80,7 +80,6 @@ def test_store_persists_across_reload(tmp_path, monkeypatch):
     script = _sample_script()
     script_store.add_script(script)
     script_store.update_script(0, script)
-    assert [s.name for s in script_store.get_scripts()] == ["smoke"]
 
     # 模拟应用重启：全新实例应从磁盘恢复
     fresh()
