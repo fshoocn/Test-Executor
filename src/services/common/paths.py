@@ -16,7 +16,12 @@ from pathlib import Path
 def _anchor() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parents[1]
+    # src 根目录：向上找到包含 models 包的目录（与本文件在包内的深度无关）
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "models").is_dir():
+            return parent
+    return here.parents[2]
 
 
 DATA_DIR = _anchor() / "data"

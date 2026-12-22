@@ -23,3 +23,10 @@ def test_all_stores_anchored_to_paths_data_dir():
         assert module.DATA_DIR == paths.DATA_DIR, module.__name__
         assert module.STORE_FILE.parent == paths.DATA_DIR, module.__name__
     assert python_runtime.SETTINGS_FILE.parent == paths.DATA_DIR
+
+
+def test_data_dir_anchored_to_src_root():
+    """DATA_DIR 必须锚定 src 根目录（含 models 包），防止模块移动后锚点漂移。"""
+    assert paths.DATA_DIR.name == "data"
+    assert (paths.DATA_DIR.parent / "models").is_dir()
+    assert (paths.DATA_DIR.parent / "main.py").is_file()
