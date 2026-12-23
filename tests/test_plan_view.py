@@ -4,6 +4,8 @@ from collections import defaultdict
 from dataclasses import replace
 from types import SimpleNamespace
 
+import flet as ft
+
 from models import (
     CaseGate,
     CaseMode,
@@ -11,12 +13,14 @@ from models import (
     CaseSet,
     FailureAction,
     NotificationChannel,
+    NotificationMode,
     Script,
     SingleCase,
     Task,
     TaskParam,
     TestPlan,
 )
+from services.common import ui_store
 from services.plans import plan_service
 from views import plan_view
 
@@ -520,3 +524,54 @@ def test_case_gate_dialog_uses_provided_available_keys():
         if type(c).__name__ == "Checkbox"
     ]
     assert labels == ["t.py/c1", "t.py/c2"]
+
+
+def test_floating_action_switches_to_save_cancel_while_editing():
+    """右下角悬浮区：列表页为新建按钮，进入编辑后改为保存/取消，退出后恢复新建。"""
+    from flet.components.component import Renderer
+
+    component = Renderer().render(lambda: plan_view.PlanView())
+    component._before_update_safe()
+
+    def floating():
+        return component._b.controls[1]
+
+    def label(button):
+        return getattr(getattr(button, "content", None), "value", None)
+
+    assert label(floating().content) == "新建计划"
+
+    floating().content.on_click(None)  # 进入新建计划
+    component._before_update_safe()
+    save_button, cancel_button = floating().content.controls
+    assert [label(save_button), label(cancel_button)] == ["保存", "取消"]
+
+    cancel_button.on_click(None)  # 退出编辑
+    component._before_update_safe()
+    assert label(floating().content) == "新建计划"
+
+
+def test_notification_templates_dialog_resizes_with_template_width(monkeypatch):
+    """通知模板配置对话框可拖拽缩放；模板编辑框撑满宽度并随对话框尺寸变化。"""
+    monkeypatch.setattr(ui_store, "get_dialog_size", lambda key: None)
+    page = _FakePage()
+    plan = TestPlan(notify_modes=[NotificationMode.PLAN_END])
+    saved = []
+    plan_view._open_notification_templates_dialog(page, plan, saved.append)
+
+    dialog = page.dialog
+    assert dialog is not None and dialog.modal is True
+    assert dialog._resize_handles  # 八向拖拽热区：对话框可调整大小
+    body = dialog.body
+    assert body.horizontal_alignment == ft.CrossAxisAlignment.STRETCH
+    assert (body.width, body.height) == (760, 430)
+
+    textareas = [c for c in _walk(body) if type(c).__name__ == "TextField"]
+    assert len(textareas) == 1
+    assert textareas[0].expand is True  # 宽度随拉伸列/对话框宽度伸缩
+
+    page.on_resize(SimpleNamespace(width=420, height=360))
+    assert (body.width, body.height) == (520, 240)
+
+    dialog.dialog_actions[0].on_click(None)  # 保存
+    assert saved and saved[0].notify_modes == [NotificationMode.PLAN_END]

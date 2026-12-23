@@ -420,10 +420,12 @@ def Textarea(
     data=None,
     key=None,
     tooltip=None,
+    expand=None,
 ):
     """Shadcn 风格多行输入框（Focus 边框同样为 1px 灰色细线）。"""
     return ft.TextField(
         value=value,
+        expand=expand,
         hint_text=str(placeholder) if placeholder is not None else None,
         hint_style=ft.TextStyle(
             font_family=APP_FONT_FAMILY,

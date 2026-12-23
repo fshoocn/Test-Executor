@@ -1083,13 +1083,6 @@ def _plan_form(
                 open_tasks=override_open,
                 on_open_change=on_override_open_change,
             ),
-            ft.Row(
-                [
-                    btn("保存", cb["save"], primary=True),
-                    btn("取消", cb["cancel"]),
-                ],
-                spacing=10,
-            ),
         ],
         spacing=12,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
@@ -1290,6 +1283,211 @@ def _open_case_gate_dialog(
     )
     dialog.fit_content(page, measure, size_key="plan.case_gate")
     page.show_dialog(dialog)
+
+
+def _open_notification_templates_dialog(page, draft, on_save):
+    """通知模板配置对话框：勾选通知时机并编辑各时机的消息模板。
+
+    使用 :class:`AdaptiveDialog` 支持拖拽调整宽高（按 ``size_key`` 记住尺寸）；
+    模板编辑框放在拉伸列中并 ``expand=True``，宽度随对话框宽度变化。
+    """
+    dialog_modes = set(draft.notify_modes)
+    dialog_start_template = draft.start_template
+    dialog_task_template = draft.task_template
+    dialog_plan_template = draft.plan_template
+    dialog: AdaptiveDialog | None = None
+
+    def release_dialog():
+        nonlocal dialog
+        if dialog is not None:
+            dialog.release()
+            dialog = None
+
+    def close(_=None):
+        release_dialog()
+        page.pop_dialog()
+
+    def dismiss(_=None):
+        release_dialog()
+
+    def close_help(_=None):
+        page.pop_dialog()
+
+    def set_dialog_start_template(value):
+        nonlocal dialog_start_template
+        dialog_start_template = value
+
+    def set_dialog_task_template(value):
+        nonlocal dialog_task_template
+        dialog_task_template = value
+
+    def set_dialog_plan_template(value):
+        nonlocal dialog_plan_template
+        dialog_plan_template = value
+
+    def show_dialog():
+        nonlocal dialog
+        controls: list[ft.Control] = [
+            ft.Text(
+                "勾选需要的通知时机；未勾选的模板不会发送。",
+                size=12,
+                color=ft.Colors.GREY,
+            ),
+            Checkbox(
+                label="测试开始前发送通知",
+                value=NotificationMode.PLAN_START in dialog_modes,
+                data=NotificationMode.PLAN_START.value,
+                on_change=on_dialog_mode_toggle,
+            ),
+            Checkbox(
+                label="每个测试任务结束后发送通知",
+                value=NotificationMode.TASK_END in dialog_modes,
+                data=NotificationMode.TASK_END.value,
+                on_change=on_dialog_mode_toggle,
+            ),
+            Checkbox(
+                label="测试计划结束后发送汇总通知",
+                value=NotificationMode.PLAN_END in dialog_modes,
+                data=NotificationMode.PLAN_END.value,
+                on_change=on_dialog_mode_toggle,
+            ),
+        ]
+        templates = [
+            (
+                NotificationMode.PLAN_START,
+                "测试开始通知模板",
+                dialog_start_template,
+                lambda event: set_dialog_start_template(event.control.value or ""),
+            ),
+            (
+                NotificationMode.TASK_END,
+                "逐任务通知模板",
+                dialog_task_template,
+                lambda event: set_dialog_task_template(event.control.value or ""),
+            ),
+            (
+                NotificationMode.PLAN_END,
+                "计划汇总通知模板",
+                dialog_plan_template,
+                lambda event: set_dialog_plan_template(event.control.value or ""),
+            ),
+        ]
+        shown = 0
+        for mode, title, value, on_change in templates:
+            if mode not in dialog_modes:
+                continue
+            shown += 1
+            controls.append(
+                shad.Card(
+                    title=title,
+                    content=Textarea(
+                        value=value,
+                        min_height=160,
+                        max_height=260,
+                        resizable=False,
+                        expand=True,
+                        on_change=on_change,
+                    ),
+                    padding=12,
+                )
+            )
+
+        body = ft.Column(
+            controls,
+            scroll=ft.ScrollMode.AUTO,
+            spacing=10,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+        dialog = AdaptiveDialog(
+            modal=True,
+            title=ft.Row(
+                [
+                    ft.Text("通知模板配置", size=18, weight=ft.FontWeight.BOLD),
+                    shad.Tooltip(
+                        message="查看模板变量与用法",
+                        content=shad.IconButton(
+                            icon=shad.LucideIcons.CIRCLE_HELP,
+                            variant=shad.ButtonVariant.GHOST,
+                            icon_size=18,
+                            on_click=lambda event: show_template_help(),
+                        ),
+                    ),
+                ],
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            content=body,
+            actions=[
+                btn("保存", save_dialog, primary=True),
+                btn("取消", close),
+            ],
+            on_dismiss=dismiss,
+        )
+        dialog.fit_content(
+            page,
+            lambda width, height: fit_dialog_size(
+                desired_width=760,
+                desired_height=180 + shown * 250,
+                window_width=width,
+                window_height=height,
+                min_width=520,
+                min_height=240,
+            ),
+            size_key="plan.notify_templates",
+        )
+        page.show_dialog(dialog)
+
+    def on_dialog_mode_toggle(event):
+        mode = NotificationMode(event.control.data)
+        if event.control.value:
+            dialog_modes.add(mode)
+        else:
+            dialog_modes.discard(mode)
+        release_dialog()
+        page.pop_dialog()
+        show_dialog()
+
+    def show_template_help(_=None):
+        page.show_dialog(
+            shad.Dialog(
+                modal=True,
+                title=ft.Text("通知模板变量与用法"),
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            NOTIFY_TEMPLATE_HELP,
+                            selectable=True,
+                            size=12,
+                        )
+                    ],
+                    width=620,
+                    scroll=ft.ScrollMode.AUTO,
+                    tight=True,
+                ),
+                actions=[btn("关闭", close_help, primary=True)],
+            )
+        )
+
+    def save_dialog(_=None):
+        order = (
+            NotificationMode.PLAN_START,
+            NotificationMode.TASK_END,
+            NotificationMode.PLAN_END,
+        )
+        modes = [mode for mode in order if mode in dialog_modes]
+        on_save(
+            replace(
+                draft,
+                notify_modes=modes,
+                start_template=dialog_start_template,
+                task_template=dialog_task_template,
+                plan_template=dialog_plan_template,
+            )
+        )
+        close()
+
+    show_dialog()
 
 
 @ft.component
@@ -1722,184 +1920,7 @@ def PlanView():
         set_mode_menu_open(False)
 
     def open_notification_templates(e):
-        dialog_modes = set(draft.notify_modes)
-        dialog_start_template = draft.start_template
-        dialog_task_template = draft.task_template
-        dialog_plan_template = draft.plan_template
-
-        def close(_=None):
-            ft.context.page.pop_dialog()
-
-        def show_dialog():
-            controls: list[ft.Control] = [
-                ft.Text(
-                    "勾选需要的通知时机；未勾选的模板不会发送。",
-                    size=12,
-                    color=ft.Colors.GREY,
-                ),
-                Checkbox(
-                    label="测试开始前发送通知",
-                    value=NotificationMode.PLAN_START in dialog_modes,
-                    data=NotificationMode.PLAN_START.value,
-                    on_change=on_dialog_mode_toggle,
-                ),
-                Checkbox(
-                    label="每个测试任务结束后发送通知",
-                    value=NotificationMode.TASK_END in dialog_modes,
-                    data=NotificationMode.TASK_END.value,
-                    on_change=on_dialog_mode_toggle,
-                ),
-                Checkbox(
-                    label="测试计划结束后发送汇总通知",
-                    value=NotificationMode.PLAN_END in dialog_modes,
-                    data=NotificationMode.PLAN_END.value,
-                    on_change=on_dialog_mode_toggle,
-                ),
-            ]
-
-            if NotificationMode.PLAN_START in dialog_modes:
-                controls.append(
-                    shad.Card(
-                        title="测试开始通知模板",
-                        content=Textarea(
-                            value=dialog_start_template,
-                            min_height=160,
-                            max_height=260,
-                            resizable=False,
-                            on_change=lambda event: set_dialog_start_template(
-                                event.control.value or ""
-                            ),
-                        ),
-                        padding=12,
-                    )
-                )
-            if NotificationMode.TASK_END in dialog_modes:
-                controls.append(
-                    shad.Card(
-                        title="逐任务通知模板",
-                        content=Textarea(
-                            value=dialog_task_template,
-                            min_height=160,
-                            max_height=260,
-                            resizable=False,
-                            on_change=lambda event: set_dialog_task_template(
-                                event.control.value or ""
-                            ),
-                        ),
-                        padding=12,
-                    )
-                )
-            if NotificationMode.PLAN_END in dialog_modes:
-                controls.append(
-                    shad.Card(
-                        title="计划汇总通知模板",
-                        content=Textarea(
-                            value=dialog_plan_template,
-                            min_height=160,
-                            max_height=260,
-                            resizable=False,
-                            on_change=lambda event: set_dialog_plan_template(
-                                event.control.value or ""
-                            ),
-                        ),
-                        padding=12,
-                    )
-                )
-
-            ft.context.page.show_dialog(
-                shad.Dialog(
-                    modal=True,
-                    title=ft.Row(
-                        [
-                            ft.Text("通知模板配置", size=18, weight=ft.FontWeight.BOLD),
-                            shad.Tooltip(
-                                message="查看模板变量与用法",
-                                content=shad.IconButton(
-                                    icon=shad.LucideIcons.CIRCLE_HELP,
-                                    variant=shad.ButtonVariant.GHOST,
-                                    icon_size=18,
-                                    on_click=lambda event: show_template_help(),
-                                ),
-                            ),
-                        ],
-                        spacing=6,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    content=ft.Column(
-                        controls,
-                        width=760,
-                        scroll=ft.ScrollMode.AUTO,
-                        spacing=10,
-                        tight=True,
-                    ),
-                    actions=[
-                        btn("保存", save_dialog, primary=True),
-                        btn("取消", close),
-                    ],
-                )
-            )
-
-        def set_dialog_start_template(value):
-            nonlocal dialog_start_template
-            dialog_start_template = value
-
-        def set_dialog_task_template(value):
-            nonlocal dialog_task_template
-            dialog_task_template = value
-
-        def set_dialog_plan_template(value):
-            nonlocal dialog_plan_template
-            dialog_plan_template = value
-
-        def on_dialog_mode_toggle(event):
-            mode = NotificationMode(event.control.data)
-            if event.control.value:
-                dialog_modes.add(mode)
-            else:
-                dialog_modes.discard(mode)
-            ft.context.page.pop_dialog()
-            show_dialog()
-
-        def show_template_help(_=None):
-            ft.context.page.show_dialog(
-                shad.Dialog(
-                    modal=True,
-                    title=ft.Text("通知模板变量与用法"),
-                    content=ft.Column(
-                        [
-                            ft.Text(
-                                NOTIFY_TEMPLATE_HELP,
-                                selectable=True,
-                                size=12,
-                            )
-                        ],
-                        width=620,
-                        scroll=ft.ScrollMode.AUTO,
-                        tight=True,
-                    ),
-                    actions=[btn("关闭", close, primary=True)],
-                )
-            )
-
-        def save_dialog(_=None):
-            order = (
-                NotificationMode.PLAN_START,
-                NotificationMode.TASK_END,
-                NotificationMode.PLAN_END,
-            )
-            modes = [mode for mode in order if mode in dialog_modes]
-            set_draft(
-                replace(
-                    draft,
-                    notify_modes=modes,
-                    start_template=dialog_start_template,
-                    task_template=dialog_task_template,
-                    plan_template=dialog_plan_template,
-                )
-            )
-            close()
-
-        show_dialog()
+        _open_notification_templates_dialog(ft.context.page, draft, set_draft)
 
     def on_notify_template_help(e):
         def close(_=None):
@@ -2067,6 +2088,31 @@ def PlanView():
             )
         )
 
+    # 右下角悬浮操作区：编辑中为保存/取消，否则为新增按钮
+    if draft is not None:
+        floating = ft.Container(
+            content=ft.Row(
+                [
+                    btn("保存", cb["save"], primary=True),
+                    btn("取消", cb["cancel"]),
+                ],
+                spacing=10,
+                tight=True,
+            ),
+            right=20,
+            bottom=20,
+        )
+    else:
+        floating = ft.Container(
+            content=Button(
+                "新建计划",
+                leading=shad.LucideIcons.PLUS,
+                on_click=start_create,
+            ),
+            right=20,
+            bottom=20,
+        )
+
     return ft.Stack(
         controls=[
             ft.Column(
@@ -2075,15 +2121,6 @@ def PlanView():
                 expand=True,
                 scroll=ft.ScrollMode.AUTO,
             ),
-            # 右下角悬浮按钮：新建计划
-            ft.Container(
-                content=Button(
-                    "新建计划",
-                    leading=shad.LucideIcons.PLUS,
-                    on_click=start_create,
-                ),
-                right=20,
-                bottom=20,
-            ),
+            floating,
         ],
     )

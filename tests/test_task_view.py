@@ -192,3 +192,28 @@ def test_open_selected_cases_dialog_lists_and_searches_selected_items():
     assert count_text.value == "显示 1 / 1 条匹配（已选共 2 条）"
     assert len(list_holder.content.controls[0].controls) == 2  # 表头 + 1 条
     assert page.updates == 1
+
+
+def test_floating_action_switches_to_save_cancel_while_editing():
+    """右下角悬浮区：列表页为新增按钮，进入编辑后改为保存/取消，退出后恢复新增。"""
+    from flet.components.component import Renderer
+
+    component = Renderer().render(lambda: task_view.TaskView())
+    component._before_update_safe()
+
+    def floating():
+        return component._b.controls[1]
+
+    def label(button):
+        return getattr(getattr(button, "content", None), "value", None)
+
+    assert label(floating().content) == "新增任务"
+
+    floating().content.on_click(None)  # 进入新增任务
+    component._before_update_safe()
+    save_button, cancel_button = floating().content.controls
+    assert [label(save_button), label(cancel_button)] == ["保存", "取消"]
+
+    cancel_button.on_click(None)  # 退出编辑
+    component._before_update_safe()
+    assert label(floating().content) == "新增任务"

@@ -457,13 +457,6 @@ def _task_form(
                 discover_error=discover_error,
                 extra_buttons=[btn("应用脚本模板", cb["apply_template"])],
             ),
-            ft.Row(
-                [
-                    btn("保存", cb["save"], primary=True),
-                    btn("取消", cb["cancel"]),
-                ],
-                spacing=10,
-            ),
         ],
         spacing=12,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
@@ -889,6 +882,31 @@ def TaskView():
             ),
         )
 
+    # 右下角悬浮操作区：编辑中为保存/取消，否则为新增按钮
+    if draft is not None:
+        floating = ft.Container(
+            content=ft.Row(
+                [
+                    btn("保存", cb["save"], primary=True),
+                    btn("取消", cb["cancel"]),
+                ],
+                spacing=10,
+                tight=True,
+            ),
+            right=20,
+            bottom=20,
+        )
+    else:
+        floating = ft.Container(
+            content=Button(
+                "新增任务",
+                leading=shad.LucideIcons.PLUS,
+                on_click=start_create,
+            ),
+            right=20,
+            bottom=20,
+        )
+
     return ft.Stack(
         controls=[
             ft.Column(
@@ -897,15 +915,6 @@ def TaskView():
                 expand=True,
                 scroll=ft.ScrollMode.AUTO,
             ),
-            # 右下角悬浮按钮：新增任务
-            ft.Container(
-                content=Button(
-                    "新增任务",
-                    leading=shad.LucideIcons.PLUS,
-                    on_click=start_create,
-                ),
-                right=20,
-                bottom=20,
-            ),
+            floating,
         ],
     )
