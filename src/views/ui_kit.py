@@ -30,6 +30,9 @@ REQUIRED = "必填项不能为空"
 _MIN_DIALOG_WIDTH = 360
 _MIN_DIALOG_HEIGHT = 180
 
+# 同一行控件（输入框、下拉框、按钮等）的统一高度（含 1px 边框）
+CONTROL_HEIGHT = 40
+
 # Windows 自带的微软雅黑同时覆盖中英文字形，避免系统字体回退到不同字体造成同行文字粗细/大小不一
 APP_FONT_FAMILY = "Microsoft YaHei"
 
@@ -76,6 +79,27 @@ def field_label(text, color=None) -> ft.Text:
         size=14,
         weight=ft.FontWeight.W_400,
         color=color or ft.Colors.ON_SURFACE,
+    )
+
+
+def field_slot(
+    content=None,
+    *,
+    width=None,
+    expand=None,
+    alignment=ft.Alignment.CENTER_LEFT,
+) -> ft.Container:
+    """把无标签控件（复选框、图标按钮、占位等）放进与输入框等高的容器。
+
+    与带标签字段（标签在上、字段在下）同行时，行用 ``CrossAxisAlignment.END``
+    底部对齐，容器内控件垂直居中，即可与字段区域居中对齐。
+    """
+    return ft.Container(
+        content=content,
+        width=width,
+        height=CONTROL_HEIGHT,
+        alignment=alignment,
+        expand=expand,
     )
 
 
@@ -166,8 +190,9 @@ class Select(ft.Column):
             fill_color=ft.Colors.WHITE,
             bgcolor=ft.Colors.WHITE,
             hover_color=ft.Colors.WHITE,
-            dense=True,
-            height=38,
+            # dense=True 会把内部装饰器压到约 30px（height 只撑外壳），与输入框不齐
+            dense=False,
+            height=CONTROL_HEIGHT,
             content_padding=ft.Padding.symmetric(horizontal=12, vertical=8),
             **kwargs,
         )
@@ -236,9 +261,11 @@ class Select(ft.Column):
 
 
 def Button(content=None, *args, **kwargs):
-    """Shadcn Button 包装：文字内容统一应用字体与字重。"""
+    """Shadcn Button 包装：文字内容统一应用字体与字重，常规尺寸统一高度。"""
     if isinstance(content, str):
         content = font_text(content, weight=ft.FontWeight.W_400)
+    if kwargs.get("size", shad.ButtonSize.REGULAR) == shad.ButtonSize.REGULAR:
+        kwargs.setdefault("height", CONTROL_HEIGHT)
     return shad.Button(content, *args, **kwargs)
 
 
@@ -348,7 +375,7 @@ class Input(ft.Column):
             bgcolor=ft.Colors.WHITE,
             focused_bgcolor=ft.Colors.WHITE,
             focus_color=ft.Colors.WHITE,
-            height=None if multiline else 38,
+            height=None if multiline else CONTROL_HEIGHT,
             content_padding=ft.Padding.symmetric(horizontal=12, vertical=8),
         )
         controls.append(self._field)

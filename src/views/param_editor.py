@@ -21,6 +21,7 @@ from views.ui_kit import (
     Input,
     Select,
     btn,
+    field_slot,
 )
 
 SOURCE_LABELS = {ParamSource.ENV: "环境变量", ParamSource.OPTION: "pytest 选项"}
@@ -83,17 +84,16 @@ def param_row(i, p: TaskParam, cb):
             )
         )
     else:
-        controls.append(ft.Container(width=_COL_KIND_WIDTH))
+        controls.append(field_slot(width=_COL_KIND_WIDTH))
     if is_flag:
         controls.append(
-            ft.Container(
-                expand=True,
-                alignment=ft.Alignment.CENTER_LEFT,
-                content=Checkbox(
+            field_slot(
+                Checkbox(
                     label="默认勾选",
                     value=p.value.strip().lower() == "true",
                     on_change=lambda e, i=i: cb["param_flag"](i, e),
                 ),
+                expand=True,
             )
         )
     elif p.choices:
@@ -117,22 +117,22 @@ def param_row(i, p: TaskParam, cb):
             )
         )
     controls.append(
-        ft.Container(
-            width=_COL_DELETE_WIDTH,
-            alignment=ft.Alignment.CENTER,
-            content=shad.IconButton(
+        field_slot(
+            shad.IconButton(
                 icon=shad.LucideIcons.TRASH_2,
                 variant=shad.ButtonVariant.GHOST,
                 color=ft.Colors.RED,
                 tooltip="删除参数",
                 on_click=lambda e, i=i: cb["param_remove"](i),
             ),
+            width=_COL_DELETE_WIDTH,
+            alignment=ft.Alignment.CENTER,
         )
     )
     return ft.Row(
         controls,
         spacing=10,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.END,
     )
 
 

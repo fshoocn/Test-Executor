@@ -44,6 +44,7 @@ from views.ui_kit import (
     confirm_dialog,
     empty_hint,
     estimate_dialog_width,
+    field_slot,
     fit_dialog_size,
     font_text,
     page_title,
@@ -101,20 +102,25 @@ def _plan_param_row(i, p: TaskParam, summary: str, cb):
     默认值，无需"留空"态。删除按钮把参数移出批量值：各任务单独设置或
     使用默认值。``summary`` 为任务默认值摘要。
     """
-    label = ft.Text(
-        f"{p.name}（{_SOURCE_LABELS[p.source]}）",
+    label = field_slot(
+        ft.Text(
+            f"{p.name}（{_SOURCE_LABELS[p.source]}）",
+            width=260,
+            size=14,
+            weight=ft.FontWeight.W_400,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            tooltip=p.name,
+        ),
         width=260,
-        size=14,
-        weight=ft.FontWeight.W_400,
-        overflow=ft.TextOverflow.ELLIPSIS,
-        tooltip=p.name,
     )
     if p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG:
-        value_control = Checkbox(
-            # label="批量值：勾选时传递该选项",
-            value=p.value.strip().lower() == "true",
-            tooltip=f"{summary}（需要任务默认值时请移出批量值）",
-            on_change=lambda e, i=i: cb["param_flag"](i, e),
+        value_control = field_slot(
+            Checkbox(
+                # label="批量值：勾选时传递该选项",
+                value=p.value.strip().lower() == "true",
+                tooltip=f"{summary}（需要任务默认值时请移出批量值）",
+                on_change=lambda e, i=i: cb["param_flag"](i, e),
+            )
         )
     elif p.choices:
         value_control = Select(
@@ -140,16 +146,19 @@ def _plan_param_row(i, p: TaskParam, summary: str, cb):
         [
             label,
             value_control,
-            shad.IconButton(
-                icon=shad.LucideIcons.TRASH_2,
-                variant=shad.ButtonVariant.GHOST,
-                color=ft.Colors.RED,
-                tooltip="移出批量值（各任务单独设置或使用默认值）",
-                on_click=lambda e, i=i: cb["param_remove"](i),
+            field_slot(
+                shad.IconButton(
+                    icon=shad.LucideIcons.TRASH_2,
+                    variant=shad.ButtonVariant.GHOST,
+                    color=ft.Colors.RED,
+                    tooltip="移出批量值（各任务单独设置或使用默认值）",
+                    on_click=lambda e, i=i: cb["param_remove"](i),
+                ),
+                alignment=ft.Alignment.CENTER,
             ),
         ],
         spacing=10,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.END,
     )
 
 
@@ -198,13 +207,16 @@ def _override_row(
     默认值（留空亦使用任务默认值）。
     """
     pid = plan_service.param_id(p)
-    label = ft.Text(
-        f"{p.name}（{_SOURCE_LABELS[p.source]}）",
+    label = field_slot(
+        ft.Text(
+            f"{p.name}（{_SOURCE_LABELS[p.source]}）",
+            width=260,
+            size=14,
+            weight=ft.FontWeight.W_400,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            tooltip=p.name,
+        ),
         width=260,
-        size=14,
-        weight=ft.FontWeight.W_400,
-        overflow=ft.TextOverflow.ELLIPSIS,
-        tooltip=p.name,
     )
 
     def on_change(e, t=entry_id, pid=pid):
@@ -285,7 +297,7 @@ def _override_row(
     return ft.Row(
         [label, control],
         spacing=10,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.END,
     )
 
 

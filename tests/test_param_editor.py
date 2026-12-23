@@ -5,6 +5,7 @@ import flet_shadcn_ui as shad
 
 from models import ParamKind, ParamSource, PytestOption, TaskParam
 from views.param_editor import make_option_param, option_add_row, param_row, params_editor
+from views.ui_kit import CONTROL_HEIGHT
 
 
 def _row(params, script_options, discovering=False):
@@ -114,6 +115,31 @@ def test_param_row_uses_uniform_grid_columns():
         assert row.controls[4].width == 40  # 删除
     assert isinstance(rows[0].controls[2], ft.Container)  # 环境变量行的“形式”占位
     assert rows[2].controls[3].expand is True  # 开关行的勾选占满值列
+
+
+def test_param_row_aligns_unlabeled_controls_with_fields():
+    """同一行底部对齐：复选框、形式占位、删除按钮都与输入框字段等高居中。"""
+    cb = {
+        "param_change": lambda *a: None,
+        "param_source": lambda *a: None,
+        "param_kind": lambda *a: None,
+        "param_flag": lambda *a: None,
+        "param_change_dropdown": lambda *a: None,
+        "param_remove": lambda *a: None,
+    }
+    flag_row = param_row(
+        0,
+        TaskParam(name="-v", source=ParamSource.OPTION, kind=ParamKind.FLAG),
+        cb,
+    )
+    env_row = param_row(0, TaskParam(name="ENV_A", source=ParamSource.ENV), cb)
+
+    assert flag_row.vertical_alignment == ft.CrossAxisAlignment.END
+    assert flag_row.controls[3].height == CONTROL_HEIGHT
+    assert flag_row.controls[3].alignment == ft.Alignment.CENTER_LEFT
+    assert flag_row.controls[4].height == CONTROL_HEIGHT
+    assert flag_row.controls[4].alignment == ft.Alignment.CENTER
+    assert env_row.controls[2].height == CONTROL_HEIGHT
 
 
 def test_params_editor_layout_for_canoe_and_pytest():

@@ -30,13 +30,18 @@ def _label_text(label):
     return label if isinstance(label, str) else getattr(label, "value", "")
 
 
+def _row_label(control):
+    """行首名称：直接是 Text，或包在与输入框等高的 Container 里。"""
+    return getattr(control, "content", control).value
+
+
 def _param_rows(form):
     """批量值参数行：（名称, 值控件）。"""
     rows = []
     for r in form.controls:
         ctrls = getattr(r, "controls", None)
-        if ctrls and len(ctrls) == 3 and getattr(ctrls[0], "value", "").startswith(("BASE_URL", "USER")):
-            rows.append((ctrls[0].value, ctrls[1]))
+        if ctrls and len(ctrls) == 3 and _row_label(ctrls[0]).startswith(("BASE_URL", "USER")):
+            rows.append((_row_label(ctrls[0]), ctrls[1]))
     return rows
 
 
@@ -449,7 +454,7 @@ def test_non_batch_param_prefilled_with_task_default():
     tiles = _override_tiles(_form(plan, [a, c]))
 
     for task, expected in ((a, "admin"), (c, "guest")):
-        rows = {row.controls[0].value: row.controls[1] for row in tiles[task.name]}
+        rows = {_row_label(row.controls[0]): row.controls[1] for row in tiles[task.name]}
         assert rows["USER（环境变量）"].label == "单任务值"  # 不在批量值 → 已覆盖
         assert rows["USER（环境变量）"].value == expected  # 默认填入任务默认值
         assert rows["BASE_URL（环境变量）"].label == "单任务覆盖"  # 批量值参数 → 可覆盖

@@ -74,6 +74,31 @@ def test_select_uses_input_style_grey_borders():
     assert border[ft.ControlState.FOCUSED].side.color == ft.Colors.GREY_500
 
 
+def test_input_and_select_fields_share_uniform_height():
+    """输入框与下拉框字段统一高度：下拉框不能用 dense（否则边框高度小于输入框）。"""
+    select = ui_kit.Select(
+        label="脚本",
+        options=[shad.SelectOption(value="0", text="脚本A")],
+        width=200,
+    )
+    field = ui_kit.Input(label="名称", value="--canoe", width=200)
+
+    assert select._field.height == ui_kit.CONTROL_HEIGHT
+    assert select._field.dense is False
+    assert field._field.height == ui_kit.CONTROL_HEIGHT
+
+
+def test_regular_buttons_share_uniform_height():
+    """常规按钮（主操作/描边/危险等变体）统一高度；小号按钮不受影响。"""
+    primary = ui_kit.btn("保存", lambda e: None, primary=True)
+    outline = ui_kit.btn("取消", lambda e: None)
+    destructive = ui_kit.btn("删除", lambda e: None, color=ft.Colors.RED)
+    assert primary.height == outline.height == destructive.height == ui_kit.CONTROL_HEIGHT
+
+    small = ui_kit.Button("列头", size=shad.ButtonSize.SM)
+    assert small.height is None
+
+
 def test_estimate_dialog_width_uses_longest_content_text():
     """宽度按最长文本估算：短内容取下限，长内容增大并封顶。"""
     assert ui_kit.estimate_dialog_width(["short"], min_width=400) == 400
