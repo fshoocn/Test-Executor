@@ -1989,7 +1989,6 @@ def PlanView():
             [
                 page_title("计划", expand=True),
                 btn("Python 环境", open_python_settings),
-                btn("新建计划", start_create, primary=True),
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
@@ -2013,7 +2012,7 @@ def PlanView():
             )
         )
     elif not plans:
-        content.append(empty_hint("暂无测试计划，点击右上角“新建计划”。"))
+        content.append(empty_hint("暂无测试计划，点击右下角“新建计划”。"))
     else:
         content.append(
             DataTable(
@@ -2068,4 +2067,23 @@ def PlanView():
             )
         )
 
-    return ft.Column(content, spacing=12, expand=True, scroll=ft.ScrollMode.AUTO)
+    return ft.Stack(
+        controls=[
+            ft.Column(
+                content,
+                spacing=12,
+                expand=True,
+                scroll=ft.ScrollMode.AUTO,
+            ),
+            # 右下角悬浮按钮：新建计划
+            ft.Container(
+                content=Button(
+                    "新建计划",
+                    leading=shad.LucideIcons.PLUS,
+                    on_click=start_create,
+                ),
+                right=20,
+                bottom=20,
+            ),
+        ],
+    )

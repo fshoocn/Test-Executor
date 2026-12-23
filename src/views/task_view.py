@@ -28,6 +28,7 @@ from views.param_editor import param_summary as _param_summary
 from views.param_editor import params_editor
 from views.ui_kit import (
     AdaptiveDialog,
+    Button,
     Checkbox,
     Input,
     Select,
@@ -802,13 +803,7 @@ def TaskView():
         return str(len(task.case_keys))
 
     content: list[ft.Control] = [
-        ft.Row(
-            [
-                page_title("任务", expand=True),
-                btn("新增任务", start_create, primary=True),
-            ],
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
+        page_title("任务"),
     ]
 
     if draft is not None:
@@ -837,7 +832,7 @@ def TaskView():
             )
         )
     elif not tasks:
-        content.append(empty_hint("暂无任务，点击右上角“新增任务”。"))
+        content.append(empty_hint("暂无任务，点击右下角“新增任务”。"))
     elif not visible_tasks:
         content.append(empty_hint("没有匹配的任务。"))
     else:
@@ -894,4 +889,23 @@ def TaskView():
             ),
         )
 
-    return ft.Column(content, spacing=12, expand=True, scroll=ft.ScrollMode.AUTO)
+    return ft.Stack(
+        controls=[
+            ft.Column(
+                content,
+                spacing=12,
+                expand=True,
+                scroll=ft.ScrollMode.AUTO,
+            ),
+            # 右下角悬浮按钮：新增任务
+            ft.Container(
+                content=Button(
+                    "新增任务",
+                    leading=shad.LucideIcons.PLUS,
+                    on_click=start_create,
+                ),
+                right=20,
+                bottom=20,
+            ),
+        ],
+    )
