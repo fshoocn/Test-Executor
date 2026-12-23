@@ -36,19 +36,37 @@ def find_script_by_id(script_id: str) -> Script | None:
     return _store.get(index) if index is not None else None
 
 
+def find_script_by_path(path: Path | str | None) -> Script | None:
+    """按路径查找脚本（用于重新导入时沿用已有脚本的预设参数模板）。"""
+    if not path:
+        return None
+    target = Path(path)
+    return next(
+        (s for s in get_scripts() if s.path is not None and _same_path(s.path, target)),
+        None,
+    )
+
+
 def add_script(script: Script) -> None:
     """追加一个脚本并保存。"""
     _store.add(script)
 
 
 def save_imported_script(script: Script) -> int:
-    """保存导入结果；同一路径已有脚本时更新用例树与 pytest 选项、保留用户编辑的元数据。"""
+    """保存导入结果；同一路径已有脚本时更新用例树、pytest 选项与预设参数模板
+    （模板来自导入时确认的配置），保留用户编辑的元数据（名字/描述）。"""
     if script.path is not None:
         index = _store.find_index(lambda s: s.path == script.path)
         if index is not None:
             existing = _store.get(index)
             _store.update(
-                index, replace(existing, cases=script.cases, options=script.options)
+                index,
+                replace(
+                    existing,
+                    cases=script.cases,
+                    options=script.options,
+                    param_template=script.param_template,
+                ),
             )
             return index
     _store.add(script)

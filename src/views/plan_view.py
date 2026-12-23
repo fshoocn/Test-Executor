@@ -1259,7 +1259,6 @@ def _open_case_gate_dialog(
 
     dialog = AdaptiveDialog(
         modal=True,
-        variant=shad.DialogVariant.ALERT,
         title=ft.Text(
             "指定用例判定配置",
             size=18,
@@ -1277,7 +1276,7 @@ def _open_case_gate_dialog(
         ],
         on_dismiss=dismiss,
     )
-    dialog.fit_content(page, measure)
+    dialog.fit_content(page, measure, size_key="plan.case_gate")
     page.show_dialog(dialog)
 
 

@@ -378,7 +378,7 @@ def test_case_gate_dialog_sizes_to_content_and_tracks_window_resize():
 
     dialog = page.dialog
     assert dialog is not None and dialog.modal is True
-    body = dialog.content
+    body = dialog.body
     initial_size = (body.width, body.height)
     assert initial_size[0] >= 400
     assert initial_size[1] > 0
@@ -390,7 +390,7 @@ def test_case_gate_dialog_sizes_to_content_and_tracks_window_resize():
     page.on_resize(SimpleNamespace(width=1280, height=900))
     assert (body.width, body.height) == initial_size
 
-    dialog.actions[1].on_click(None)  # 取消
+    dialog.dialog_actions[1].on_click(None)  # 取消
     assert page.popped is True
     assert page.on_resize is None
 
@@ -424,7 +424,7 @@ def test_case_gate_dialog_returns_selected_cases_and_rule():
     second.value = True
     second.on_change(SimpleNamespace(control=second))
 
-    dialog.actions[0].on_click(None)  # 保存
+    dialog.dialog_actions[0].on_click(None)  # 保存
     assert saved == [
         CaseGate(
             case_keys=["test_a.py/test_one", "test_a.py/test_two"],

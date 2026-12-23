@@ -33,11 +33,11 @@ def test_open_logs_dialog_shows_full_log_and_closes():
 
     dialog = page.dialog
     assert dialog is not None
-    assert "执行日志（3 行）" in dialog.title.value
-    body = dialog.content.content
+    assert "执行日志（3 行）" in dialog.dialog_title.value
+    body = dialog.body.content
     assert body.scroll is not None
     assert "line 1" in body.controls[0].value
-    dialog.actions[0].on_click(None)
+    dialog.dialog_actions[0].on_click(None)
     assert page.popped is True
 
 

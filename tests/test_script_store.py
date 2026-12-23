@@ -11,10 +11,12 @@ from models import (
     CaseSet,
     FailureAction,
     ParamKind,
+    ParamSource,
     PytestOption,
     Script,
     SingleCase,
     Task,
+    TaskParam,
     TestPlan,
     TestResult,
 )
@@ -68,6 +70,26 @@ def test_options_round_trip_and_legacy_compat():
     assert Script.from_dict(Script(name="e", options=[]).to_dict()).options == []  # 已解析且无选项
 
 
+def test_param_template_round_trip_and_copy():
+    """预设参数模板随脚本序列化；旧存档无该键回退空模板；副本相互独立。"""
+    script = Script(
+        name="s",
+        param_template=[
+            TaskParam(name="ENV_A", source=ParamSource.ENV, value="1"),
+            TaskParam(name="--env", source=ParamSource.OPTION, value="test"),
+        ],
+    )
+    restored = Script.from_dict(script.to_dict())
+    assert restored.param_template == script.param_template
+    assert Script.from_dict({"name": "old", "cases": []}).param_template == []
+
+    copied = restored.param_template_copy()
+    copied[0] = replace(copied[0], value="2")
+    copied[1].choices.append("x")
+    assert restored.param_template[0].value == "1"
+    assert restored.param_template[1].choices == []
+
+
 def test_store_persists_across_reload(tmp_path, monkeypatch):
     def fresh():
         monkeypatch.setattr(
@@ -103,11 +125,13 @@ def test_saving_import_updates_matching_path_and_preserves_metadata(
         description="Custom description",
         path=Path("tests/smoke"),
         cases=[CaseSet(title="old", cases=[SingleCase(name="flat_case")])],
+        param_template=[TaskParam(name="ENV_OLD", value="0")],
     )
     imported = Script(
         name="smoke",
         description="Imported description",
         path=existing.path,
+        param_template=[TaskParam(name="ENV_NEW", value="1")],
         cases=[
             CaseSet(
                 title="new",
@@ -128,6 +152,38 @@ def test_saving_import_updates_matching_path_and_preserves_metadata(
         existing.path,
     )
     assert saved.cases == imported.cases
+    assert saved.param_template == imported.param_template  # 模板以导入时确认的为准
+
+
+def test_make_updated_script_preserves_param_template():
+    """重新解析/更新路径只刷新用例与选项，预设参数模板保持不变。"""
+    script = Script(
+        name="s",
+        path=Path("tests/smoke"),
+        cases=[CaseSet(title="old", cases=[SingleCase(name="a")])],
+        param_template=[TaskParam(name="ENV_A", value="1")],
+    )
+    parsed = Script(
+        name="s",
+        path=Path("tests/smoke"),
+        cases=[CaseSet(title="new", cases=[SingleCase(name="b")])],
+    )
+    updated = script_store.make_updated_script(script, parsed, Path("tests/smoke"))
+    assert updated.param_template == script.param_template
+    assert updated.cases == parsed.cases
+
+
+def test_find_script_by_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        script_store,
+        "_store",
+        JsonListStore(tmp_path / "scripts.json", Script.from_dict),
+    )
+    script = Script(name="s", path=Path("tests/smoke"))
+    script_store.add_script(script)
+    assert script_store.find_script_by_path(Path("tests/smoke")) == script
+    assert script_store.find_script_by_path("tests/other") is None
+    assert script_store.find_script_by_path(None) is None
 
 
 def test_saving_import_refreshes_options(tmp_path, monkeypatch):

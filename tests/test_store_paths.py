@@ -4,7 +4,7 @@
 路径，否则打包运行时数据会散落到临时解包目录（onefile）而丢失。
 """
 
-from services.common import paths, python_runtime
+from services.common import paths, python_runtime, ui_store
 from services.notify import notify_store
 from services.plans import plan_store
 from services.run import run_store
@@ -23,6 +23,7 @@ def test_all_stores_anchored_to_paths_data_dir():
         assert module.DATA_DIR == paths.DATA_DIR, module.__name__
         assert module.STORE_FILE.parent == paths.DATA_DIR, module.__name__
     assert python_runtime.SETTINGS_FILE.parent == paths.DATA_DIR
+    assert ui_store.STORE_FILE.parent == paths.DATA_DIR
 
 
 def test_data_dir_anchored_to_src_root():

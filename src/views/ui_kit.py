@@ -1,8 +1,8 @@
 """页面公共 UI 件：按钮、提示/确认对话框、必填校验提示、共用下拉选项。
 
-视觉控件统一基于 ``flet_shadcn_ui``：按钮使用 :class:`shadcn Button`，
-消息/确认弹窗使用 :class:`shadcn Dialog` 的 :class:`AdaptiveDialog` 子类扩展
-（增加内容区随窗口自适应并在缩放时更新的能力）。
+视觉控件统一基于 ``flet_shadcn_ui``：按钮使用 :class:`shadcn Button`；
+对话框基于 :class:`ft.AlertDialog` 的 :class:`AdaptiveDialog` 子类扩展
+（内容区自适应窗口、可选的拖拽调整宽高；shadcn Dialog 卡片宽度受限）。
 """
 
 import unicodedata
@@ -11,6 +11,7 @@ import flet as ft
 import flet_shadcn_ui as shad
 
 from models import ParamKind, ParamSource
+from services.common import ui_store
 
 SOURCE_OPTIONS = [
     shad.SelectOption(value=ParamSource.ENV.value, text="环境变量"),
@@ -24,6 +25,10 @@ PARAM_KIND_OPTIONS = [
 
 # 必填项未填写时的统一错误提示
 REQUIRED = "必填项不能为空"
+
+# 对话框内容区最小尺寸（拖拽调整宽高时的下限）
+_MIN_DIALOG_WIDTH = 360
+_MIN_DIALOG_HEIGHT = 180
 
 # Windows 自带的微软雅黑同时覆盖中英文字形，避免系统字体回退到不同字体造成同行文字粗细/大小不一
 APP_FONT_FAMILY = "Microsoft YaHei"
@@ -574,18 +579,112 @@ def fit_message_dialog_body_size(
     return width, height
 
 
-class AdaptiveDialog(shad.Dialog):
-    """Shadcn Dialog 子类：内容区按窗口可用空间自适应，并跟随窗口缩放。"""
+# 对话框拖拽热区尺寸：边条宽度 / 角块边长（落在内容留白内，不遮挡标题与按钮）
+_RESIZE_EDGE = 8
+_RESIZE_CORNER = 22
 
-    def fit_content(self, page, measure) -> None:
-        body = self.content
+# 八个拖拽热区：(模式, 鼠标光标, Stack 定位)；模式字母 e/w/s/n 对应缩放方向
+_RESIZE_ZONES = (
+    ("n", ft.MouseCursor.RESIZE_UP_DOWN, {"left": 0, "right": 0, "top": 0, "height": _RESIZE_EDGE}),
+    ("s", ft.MouseCursor.RESIZE_UP_DOWN, {"left": 0, "right": 0, "bottom": 0, "height": _RESIZE_EDGE}),
+    ("w", ft.MouseCursor.RESIZE_LEFT_RIGHT, {"left": 0, "top": 0, "bottom": 0, "width": _RESIZE_EDGE}),
+    ("e", ft.MouseCursor.RESIZE_LEFT_RIGHT, {"right": 0, "top": 0, "bottom": 0, "width": _RESIZE_EDGE}),
+    ("nw", ft.MouseCursor.RESIZE_UP_LEFT, {"left": 0, "top": 0, "width": _RESIZE_CORNER, "height": _RESIZE_CORNER}),
+    ("ne", ft.MouseCursor.RESIZE_UP_RIGHT, {"right": 0, "top": 0, "width": _RESIZE_CORNER, "height": _RESIZE_CORNER}),
+    ("sw", ft.MouseCursor.RESIZE_DOWN_LEFT, {"left": 0, "bottom": 0, "width": _RESIZE_CORNER, "height": _RESIZE_CORNER}),
+    ("se", ft.MouseCursor.RESIZE_DOWN_RIGHT, {"right": 0, "bottom": 0, "width": _RESIZE_CORNER, "height": _RESIZE_CORNER}),
+)
+
+
+class AdaptiveDialog(ft.AlertDialog):
+    """对话框基类：内容区按窗口可用空间自适应、跟随窗口缩放。
+
+    基于 ``ft.AlertDialog`` 渲染（内容宽度自由伸展；shadcn Dialog 的卡片有
+    ~512px 宽度上限，无法手动调宽）。标题栏与按钮行并入自绘内容，因此对话框
+    **四边与四角**都可拖拽调整大小（窗口式）：``resizable=True``（默认）可调、
+    ``resizable=False`` 为固定尺寸（如消息/确认对话框）。手动调整后的宽高按
+    ``size_key`` 记住（``data/ui.json``），下次打开同名对话框沿用。
+    """
+
+    def __init__(self, **kwargs):
+        # 兼容旧调用点的 shadcn Dialog 选项（AlertDialog 无变体/描述概念）
+        kwargs.pop("variant", None)
+        kwargs.pop("description", None)
+        # 标题/按钮并入自绘内容：内容边即卡片边，四边四角可挂拖拽手势。
+        # 从 kwargs 弹出后外壳拿空值不再渲染，构造完成后存回供 .title/.actions 读取。
+        title = kwargs.pop("title", None)
+        actions = list(kwargs.pop("actions", None) or [])
+        body = kwargs.pop("content", None)
+        self._body = body
+        kwargs.setdefault("bgcolor", ft.Colors.WHITE)
+        kwargs.setdefault("shape", ft.RoundedRectangleBorder(radius=12))
+        # 显式传零边距对象（传 0 会被忽略回退默认 24，热区就够不到卡片边框）
+        zero = ft.Padding(left=0, top=0, right=0, bottom=0)
+        kwargs["content_padding"] = zero
+        kwargs["title_padding"] = zero
+        kwargs["actions_padding"] = zero
+        kwargs["content"] = self._build_content(title, actions, body)
+        super().__init__(**kwargs)
+        # 标题/按钮只存在自绘内容里；字段层面保持空值（title=None/actions=[]），
+        # 防止序列化时外壳再渲染一份。经 dialog_title / dialog_actions 读取。
+        self.dialog_title = title
+        self.dialog_actions = actions
+
+    @staticmethod
+    def _build_content(title, actions, body):
+        rows: list[ft.Control] = []
+        if title is not None:
+            rows.append(
+                ft.Container(
+                    content=title,
+                    padding=ft.Padding(left=24, top=20, right=24, bottom=4),
+                )
+            )
+        if body is not None:
+            rows.append(
+                ft.Container(content=body, padding=ft.Padding.symmetric(horizontal=24))
+            )
+        if actions:
+            rows.append(
+                ft.Container(
+                    content=ft.Row(actions, spacing=8, alignment=ft.MainAxisAlignment.END),
+                    padding=ft.Padding(left=24, top=4, right=24, bottom=20),
+                )
+            )
+        return ft.Column(rows, tight=True, spacing=0)
+
+    def fit_content(
+        self,
+        page,
+        measure,
+        *,
+        resizable: bool = True,
+        size_key: str | None = None,
+    ) -> None:
+        body = self._body
         if body is None:
             return
+
+        remembered = ui_store.get_dialog_size(size_key) if (resizable and size_key) else None
+        manual: dict = {"size": remembered, "start": None, "origin": None}
+
+        def clamp(width, height, window_width, window_height):
+            return fit_dialog_size(
+                desired_width=width,
+                desired_height=height,
+                window_width=window_width,
+                window_height=window_height,
+                min_width=_MIN_DIALOG_WIDTH,
+                min_height=_MIN_DIALOG_HEIGHT,
+            )
 
         def apply_size(event=None) -> None:
             window_width = getattr(event, "width", None) or getattr(page, "width", None)
             window_height = getattr(event, "height", None) or getattr(page, "height", None)
-            width, height = measure(window_width, window_height)
+            if manual["size"] is not None:
+                width, height = clamp(*manual["size"], window_width, window_height)
+            else:
+                width, height = measure(window_width, window_height)
             body.width = width
             body.height = height
 
@@ -593,9 +692,71 @@ class AdaptiveDialog(shad.Dialog):
             apply_size(event)
             page.update()
 
+        self._resize_handles: dict = {}
+        if resizable:
+
+            def on_pan_start(e):
+                manual["start"] = (body.width or 0, body.height or 0)
+                manual["origin"] = (e.global_position.x, e.global_position.y)
+
+            def make_update(mode: str):
+                def on_pan_update(e):
+                    start = manual["start"]
+                    origin = manual["origin"]
+                    pos = e.global_position
+                    if start is None or origin is None or pos is None:
+                        return
+                    dx = pos.x - origin[0]
+                    dy = pos.y - origin[1]
+                    width, height = start
+                    if "e" in mode:
+                        width += dx
+                    if "w" in mode:
+                        width -= dx
+                    if "s" in mode:
+                        height += dy
+                    if "n" in mode:
+                        height -= dy
+                    width, height = clamp(
+                        width,
+                        height,
+                        getattr(page, "width", None),
+                        getattr(page, "height", None),
+                    )
+                    manual["size"] = (width, height)
+                    body.width = width
+                    body.height = height
+                    page.update()
+
+                return on_pan_update
+
+            def on_pan_end(e):
+                size = manual.get("size")
+                if size_key and size:
+                    ui_store.set_dialog_size(size_key, int(size[0]), int(size[1]))
+
+            for mode, cursor, pos in _RESIZE_ZONES:
+                # 透明热区：拖拽提示交给光标（窗口式），不画可见箭头
+                handle = ft.GestureDetector(
+                    content=ft.Container(bgcolor=ft.Colors.with_opacity(0, ft.Colors.WHITE)),
+                    tooltip="拖拽调整宽高",
+                    mouse_cursor=cursor,
+                    on_pan_start=on_pan_start,
+                    on_pan_update=make_update(mode),
+                    on_pan_end=on_pan_end,
+                    **pos,
+                )
+                self._resize_handles[mode] = handle
+            self.content = ft.Stack([self.content, *self._resize_handles.values()])
+
         self._unbind_resize = bind_page_resize(page, on_resize)
         self._apply_size = apply_size
         apply_size()
+
+    @property
+    def body(self):
+        """对话框内容本体（可调尺寸时其外层包有拖拽手柄，经此属性仍可直接访问）。"""
+        return getattr(self, "_body", self.content)
 
     def refit(self, event=None) -> None:
         apply_size = getattr(self, "_apply_size", None)
@@ -640,13 +801,13 @@ def _show_adaptive_message_dialog(title: str, message: str, build_actions) -> No
 
     dialog = AdaptiveDialog(
         modal=True,
-        variant=shad.DialogVariant.ALERT,
         title=ft.Text(title),
         content=body,
         actions=build_actions(close_dialog),
         on_dismiss=dismiss,
     )
-    dialog.fit_content(page, measure)
+    # 消息/确认框保持固定尺寸（内容自适应），不提供拖拽手柄
+    dialog.fit_content(page, measure, resizable=False)
     page.show_dialog(dialog)
 
 

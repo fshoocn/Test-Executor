@@ -5,7 +5,7 @@ from pathlib import Path
 import flet as ft
 import flet_shadcn_ui as shad
 
-from models import Case, CaseSet, Script
+from models import Case, CaseSet, ParamKind, ParamSource, Script, TaskParam
 from services.canoe import canoe_parser
 from services.common import app_log
 from services.run import run_store
@@ -20,6 +20,7 @@ from services.scripts.case_tree import (
     shift_script_keys as _shift_script_keys,
 )
 from views.data_table import DataTable, TableColumn, TableRow
+from views.param_editor import normalized_param, params_editor
 from views.ui_kit import (
     AccordionItem,
     AdaptiveDialog,
@@ -113,6 +114,7 @@ def _script_item(
     expanded: bool = True,
     on_reparse=None,
     on_update_path=None,
+    on_edit_template=None,
 ) -> shad.AccordionItem:
     title = f"{script.name or '未命名脚本'}（{_count_cases(script.cases)} 条用例）"
     if not expanded:
@@ -161,10 +163,16 @@ def _script_item(
                             lambda e, i=index: on_reparse(i),
                             disabled=on_reparse is None,
                         ),
+                        btn(
+                            "预设参数",
+                            lambda e, i=index: on_edit_template(i),
+                            disabled=on_edit_template is None,
+                        ),
                         btn("删除", on_delete_click, color=ft.Colors.RED),
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
+                ft.Text(_template_summary(script), size=12, color=ft.Colors.GREY),
                 Input(
                     label="名字",
                     value=script.name,
@@ -184,6 +192,130 @@ def _script_item(
             spacing=12,
         ),
     )
+
+
+def _template_summary(script: Script) -> str:
+    """脚本卡片上的预设参数摘要。"""
+    tpl = script.param_template
+    if not tpl:
+        return "预设参数：无（创建任务时手工添加）"
+    parts = [f"{p.name}={p.value}" if p.value else p.name for p in tpl[:5]]
+    if len(tpl) > 5:
+        parts.append("…")
+    return f"预设参数（{len(tpl)} 项，创建任务时自动带出）：" + "、".join(parts)
+
+
+def _preset_template_dialog(*, title, intro, initial, on_save, script_options=None, script_path=None):
+    """预设参数模板编辑弹窗：与任务编辑一致的参数入口（脚本自定义选项、
+    pytest 内置选项、环境变量），任务创建时自动带出这些参数。"""
+    page = ft.context.page
+    params: list[TaskParam] = [replace(p, choices=list(p.choices)) for p in initial]
+    editor_box = ft.Column(spacing=10, tight=True)
+
+    def rebuild():
+        editor_box.controls = params_editor(
+            params,
+            cb,
+            script_path=script_path,
+            script_options=script_options,
+        )
+
+    def on_change(i, field, e):
+        params[i] = replace(params[i], **{field: e.control.value or ""})
+
+    def on_source(i, e):
+        source = ParamSource(e.control.value)
+        kind = params[i].kind if source == ParamSource.OPTION else ParamKind.VALUE
+        params[i] = normalized_param(replace(params[i], source=source, kind=kind))
+        rebuild()
+        page.update()
+
+    def on_kind(i, e):
+        params[i] = normalized_param(replace(params[i], kind=ParamKind(e.control.value)))
+        rebuild()
+        page.update()
+
+    def on_flag(i, e):
+        params[i] = replace(params[i], value="true" if e.control.value else "false")
+
+    def on_dropdown(i, e):
+        params[i] = replace(params[i], value=e.control.value or "")
+
+    def on_remove(i):
+        del params[i]
+        rebuild()
+        page.update()
+
+    def on_param_add(e):
+        params.append(TaskParam(source=ParamSource.ENV, kind=ParamKind.VALUE))
+        rebuild()
+        page.update()
+
+    def on_option_add(param):
+        params.append(param)
+        rebuild()
+        page.update()
+
+    cb = {
+        "param_change": on_change,
+        "param_source": on_source,
+        "param_kind": on_kind,
+        "param_flag": on_flag,
+        "param_change_dropdown": on_dropdown,
+        "param_remove": on_remove,
+        "param_add": on_param_add,
+        "option_add": on_option_add,
+    }
+
+    rebuild()
+
+    body = ft.Column(
+        [
+            ft.Text(intro, size=12, color=ft.Colors.GREY, selectable=True),
+            editor_box,
+        ],
+        spacing=12,
+        scroll=ft.ScrollMode.AUTO,
+        tight=True,
+    )
+    dialog: AdaptiveDialog | None = None
+
+    def close(e=None):
+        if dialog is not None:
+            dialog.release()
+        page.pop_dialog()
+
+    def dismiss(_=None):
+        if dialog is not None:
+            dialog.release()
+
+    def save(e):
+        close(e)
+        on_save([normalized_param(p) for p in params])
+
+    dialog = AdaptiveDialog(
+        modal=True,
+        title=ft.Text(title, size=18, weight=ft.FontWeight.BOLD),
+        content=body,
+        actions=[
+            btn("保存", save, primary=True),
+            btn("取消", close),
+        ],
+        on_dismiss=dismiss,
+    )
+    dialog.fit_content(
+        page,
+        lambda w, h: fit_dialog_size(
+            desired_width=860,
+            desired_height=240 + min(max(len(params), 1), 6) * 76,
+            window_width=w,
+            window_height=h,
+            min_width=560,
+            min_height=220,
+        ),
+        size_key="script.preset_template",
+    )
+    page.show_dialog(dialog)
 
 
 @ft.component
@@ -227,6 +359,24 @@ def ScriptView():
         set_open_groups(lambda prev: _shift_script_keys(prev, index))
         if task_n or plan_n:
             show_message(f"已一并删除引用该脚本的任务 {task_n} 个、计划 {plan_n} 个。")
+
+    def edit_template(index):
+        script = script_store.get_scripts()[index]
+
+        def save(params):
+            edit_script(index, "param_template", params)
+
+        _preset_template_dialog(
+            title="预设参数",
+            intro=(
+                "创建测试任务时自动带出这些参数，可在任务中微调；"
+                "此处修改只影响之后创建的任务。"
+            ),
+            initial=script.param_template,
+            on_save=save,
+            script_options=script.options,
+            script_path=str(script.path) if script.path is not None else None,
+        )
 
     def _refresh_open_groups(index, cases):
         prefix = f"{index}/"
@@ -385,7 +535,6 @@ def ScriptView():
 
         dialog = AdaptiveDialog(
             modal=True,
-            variant=shad.DialogVariant.ALERT,
             title=ft.Text(
                 "用例减少，需确认任务处理",
                 size=18,
@@ -409,6 +558,7 @@ def ScriptView():
                 min_width=400,
                 min_height=220,
             ),
+            size_key="script.missing_cases",
         )
         page.show_dialog(dialog)
 
@@ -523,19 +673,35 @@ def ScriptView():
             return
         finally:
             set_busy_msg("")
-        script_index = script_store.save_imported_script(parsed)
-        set_scripts(script_store.get_scripts())
-        set_expanded(
-            lambda prev: prev
-            if f"script-{script_index}" in prev
-            else [*prev, f"script-{script_index}"]
-        )
-        group_prefix = f"{script_index}/"
-        set_open_groups(
-            lambda prev: [
-                *(key for key in prev if not key.startswith(group_prefix)),
-                *_group_keys(parsed.cases, group_prefix),
-            ]
+
+        def do_import(params):
+            parsed.param_template = params
+            script_index = script_store.save_imported_script(parsed)
+            set_scripts(script_store.get_scripts())
+            set_expanded(
+                lambda prev: prev
+                if f"script-{script_index}" in prev
+                else [*prev, f"script-{script_index}"]
+            )
+            group_prefix = f"{script_index}/"
+            set_open_groups(
+                lambda prev: [
+                    *(key for key in prev if not key.startswith(group_prefix)),
+                    *_group_keys(parsed.cases, group_prefix),
+                ]
+            )
+
+        existing = script_store.find_script_by_path(parsed.path)
+        _preset_template_dialog(
+            title="导入脚本：配置预设参数",
+            intro=(
+                "为该脚本配置预设参数（脚本自定义选项、pytest 内置选项、环境变量）："
+                "创建测试任务时自动带出，可在任务中微调；取消则不导入该脚本。"
+            ),
+            initial=existing.param_template if existing is not None else [],
+            on_save=do_import,
+            script_options=parsed.options,
+            script_path=str(parsed.path) if parsed.path is not None else None,
         )
 
     def type_option(script_type, label, icon):
@@ -576,6 +742,7 @@ def ScriptView():
                         on_update_path=lambda index: asyncio.ensure_future(
                             update_script_path(index)
                         ),
+                        on_edit_template=edit_template,
                     )
                     for i, script in enumerate(scripts)
                 ],

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .case import Case
 from .ids import new_id
-from .task import ParamKind
+from .task import ParamKind, TaskParam
 
 
 @dataclass
@@ -45,10 +45,12 @@ class PytestOption:
 
 @dataclass
 class Script:
-    """脚本：名字、描述、文件夹或文件路径、case 信息、pytest 自定义选项。
+    """脚本：名字、描述、文件夹或文件路径、case 信息、pytest 自定义选项、预设参数模板。
 
     ``options`` 仅 pytest 脚本有值：``None`` 表示尚未解析（旧存档），
     空列表表示已解析且无自定义选项；CANoe 脚本恒为 ``None``。
+    ``param_template`` 为预设参数模板（导入脚本时配置）：创建测试任务时
+    自动带出这些参数，可在任务中微调。
     """
 
     id: str = field(default_factory=new_id)  # 稳定标识（与名称/列表索引解耦）
@@ -57,6 +59,11 @@ class Script:
     path: Path | None = None
     cases: list[Case] = field(default_factory=list)
     options: list[PytestOption] | None = None
+    param_template: list[TaskParam] = field(default_factory=list)
+
+    def param_template_copy(self) -> list[TaskParam]:
+        """预设参数模板的独立副本（任务创建时带出，按需微调）。"""
+        return [replace(p, choices=list(p.choices)) for p in self.param_template]
 
     def to_dict(self) -> dict:
         return {
@@ -68,6 +75,7 @@ class Script:
             "options": (
                 [o.to_dict() for o in self.options] if self.options is not None else None
             ),
+            "param_template": [p.to_dict() for p in self.param_template],
         }
 
     @classmethod
@@ -84,4 +92,7 @@ class Script:
                 if raw_options is not None
                 else None
             ),
+            param_template=[
+                TaskParam.from_dict(d) for d in data.get("param_template", [])
+            ],
         )

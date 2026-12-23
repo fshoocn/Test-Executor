@@ -23,9 +23,10 @@ from services.scripts.case_filter import (
 )
 from services.tasks import task_store
 from views.data_table import DataTable, TableColumn, TableRow
+from views.param_editor import normalized_param as _normalized
+from views.param_editor import param_summary as _param_summary
+from views.param_editor import params_editor
 from views.ui_kit import (
-    PARAM_KIND_OPTIONS,
-    SOURCE_OPTIONS,
     AdaptiveDialog,
     Checkbox,
     Input,
@@ -41,24 +42,6 @@ from views.ui_kit import (
 )
 
 logger = app_log.get_logger(__name__)
-
-_SOURCE_LABELS = {ParamSource.ENV: "环境变量", ParamSource.OPTION: "pytest 选项"}
-
-
-def _normalized(p: TaskParam) -> TaskParam:
-    """按来源/形式规整默认值：开关只保留 true/false，键值不保留开关值。"""
-    is_flag = p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG
-    if is_flag:
-        return replace(p, value="true" if p.value.strip().lower() == "true" else "false")
-    if p.value.strip().lower() in ("true", "false"):
-        return replace(p, value="")
-    return p
-
-
-def _param_summary(p: TaskParam) -> str:
-    if p.source == ParamSource.OPTION and p.kind == ParamKind.FLAG:
-        return f"{p.name}[{_SOURCE_LABELS[p.source]}·开关]"
-    return f"{p.name}[{_SOURCE_LABELS[p.source]}]"
 
 # 用例表格列宽（逻辑像素）：为各列最小宽；文本列 fill 自适应拉宽、无上限
 _CASE_COL_NAME_WIDTH = 220
@@ -77,145 +60,6 @@ def _find_script_index(scripts, task: Task) -> int | None:
         if s.id == task.script_id:
             return i
     return None
-
-
-def _param_row(i, p: TaskParam, cb):
-    """单个执行参数（默认值）的编辑行。"""
-    is_option = p.source == ParamSource.OPTION
-    is_flag = is_option and p.kind == ParamKind.FLAG
-    controls: list[ft.Control] = [
-        Select(
-            label="来源",
-            value=p.source.value,
-            options=SOURCE_OPTIONS,
-            width=140,
-            on_change=lambda e, i=i: cb["param_source"](i, e),
-        ),
-        Input(
-            label="名称",
-            value=p.name,
-            expand=True,
-            placeholder="--option-name" if is_option else "ENV_NAME",
-            on_change=lambda e, i=i: cb["param_change"](i, "name", e),
-        ),
-    ]
-    if is_option:
-        controls.append(
-            Select(
-                label="形式",
-                value=p.kind.value,
-                options=PARAM_KIND_OPTIONS,
-                width=110,
-                on_change=lambda e, i=i: cb["param_kind"](i, e),
-            )
-        )
-    if is_flag:
-        controls.append(
-            Checkbox(
-                label="默认勾选",
-                value=p.value.strip().lower() == "true",
-                on_change=lambda e, i=i: cb["param_flag"](i, e),
-            )
-        )
-    elif p.choices:
-        controls.append(
-            Select(
-                label="默认值",
-                value=p.value if p.value in p.choices else None,
-                options=[shad.SelectOption(value=c, text=c) for c in p.choices],
-                expand=True,
-                on_change=lambda e, i=i: cb["param_change_dropdown"](i, e),
-            )
-        )
-    else:
-        controls.append(
-            Input(
-                label="默认值",
-                value=p.value,
-                expand=True,
-                placeholder="计划中可覆盖；支持 {date}/{time}/{datetime}/%Y%m%d_%H%M%S",
-                on_change=lambda e, i=i: cb["param_change"](i, "value", e),
-            )
-        )
-    controls.append(
-        shad.IconButton(
-            icon=shad.LucideIcons.TRASH_2,
-            variant=shad.ButtonVariant.GHOST,
-            color=ft.Colors.RED,
-            tooltip="删除参数",
-            on_click=lambda e, i=i: cb["param_remove"](i),
-        )
-    )
-    return ft.Row(
-        controls,
-        spacing=10,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-    )
-
-
-
-def _option_add_row(draft, discovered, discovering, cb, error=""):
-    """脚本自定义选项与 pytest 内置选项分开提供：选择后加入任务参数。
-
-    ``error`` 为脚本自定义选项解析失败原因：展示提示并禁用该栏（不静默
-    显示为空选项），pytest 内置选项不受影响。
-    """
-    added = {p.name for p in draft.params if p.source == ParamSource.OPTION}
-    custom, builtin = pytest_options.grouped_options(discovered)
-
-    def _items(options):
-        return [
-            shad.SelectOption(
-                value=o.name,
-                text=f"{o.name}  {o.help}".strip()[:80],
-            )
-            for o in options
-            if o.name not in added
-        ]
-
-    if discovering:
-        custom_hint = "正在解析脚本自定义选项…"
-    elif error:
-        custom_hint = "自定义选项解析失败（原因见下方提示）"
-    elif not custom:
-        custom_hint = "脚本无自定义选项（conftest 未声明 pytest_addoption）"
-    else:
-        custom_hint = "来自脚本 conftest 的 pytest_addoption 声明"
-    row = ft.Row(
-        [
-            Select(
-                label="脚本自定义选项",
-                options=_items(custom),
-                placeholder=custom_hint,
-                disabled=discovering or bool(error) or not custom,
-                expand=True,
-                on_change=cb["option_add"],
-            ),
-            Select(
-                label="pytest 内置选项",
-                options=_items(builtin),
-                placeholder="pytest 原生/常用内置选项",
-                expand=True,
-                on_change=cb["option_add"],
-            ),
-        ],
-        spacing=10,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-    )
-    if not error:
-        return row
-    return ft.Column(
-        [
-            row,
-            shad.Alert(
-                variant=shad.AlertVariant.DESTRUCTIVE,
-                title="脚本自定义选项解析失败",
-                description=error,
-                icon=shad.LucideIcons.CIRCLE_ALERT,
-            ),
-        ],
-        spacing=4,
-    )
 
 
 def _open_selected_cases_dialog(
@@ -348,7 +192,6 @@ def _open_selected_cases_dialog(
 
     dialog = AdaptiveDialog(
         modal=True,
-        variant=shad.DialogVariant.ALERT,
         title=ft.Text(
             f"已勾选用例（{len(all_items)} 条）",
             size=18,
@@ -368,13 +211,14 @@ def _open_selected_cases_dialog(
             min_width=420,
             min_height=260,
         ),
+        size_key="task.selected_cases",
     )
     page.show_dialog(dialog)
 
 
 def _task_form(
     title, draft, scripts, all_case_keys, visible_items, filters, all_tags, all_sets,
-    discovered, discovering, discover_error, timeout_text, show_errors, cb,
+    script_options, discovering, discover_error, timeout_text, show_errors, cb,
     *, all_case_count: int | None = None,
 ):
     """新增/编辑任务的表单。"""
@@ -385,7 +229,6 @@ def _task_form(
             if script_index is not None
             else 0
         )
-    param_rows = [_param_row(i, p, cb) for i, p in enumerate(draft.params)]
     is_all_mode = draft.case_mode == CaseMode.ALL
 
     case_controls: list[ft.Control] = [
@@ -604,9 +447,15 @@ def _task_form(
             ),
             *case_controls,
             section_title("执行参数（默认值；测试计划中可覆盖）"),
-            *([] if is_canoe_script(draft.script_path) else [_option_add_row(draft, discovered, discovering, cb, discover_error)]),
-            *param_rows,
-            btn("添加环境变量", cb["param_add"]),
+            *params_editor(
+                draft.params,
+                cb,
+                script_path=draft.script_path,
+                script_options=script_options,
+                discovering=discovering,
+                discover_error=discover_error,
+                extra_buttons=[btn("应用脚本模板", cb["apply_template"])],
+            ),
             ft.Row(
                 [
                     btn("保存", cb["save"], primary=True),
@@ -806,6 +655,7 @@ def TaskView():
                 script_name=s.name,
                 script_path=str(s.path) if s.path is not None else "",
                 case_keys=[],
+                params=s.param_template_copy(),
             )
         )
         await _auto_discover(int(key))
@@ -890,26 +740,19 @@ def TaskView():
     def on_param_remove(index):
         set_draft(replace(draft, params=draft.params[:index] + draft.params[index + 1:]))
 
-    def on_option_add(e):
-        available = pytest_options.available_options(script_options)
-        option = next((o for o in available if o.name == e.control.value), None)
-        if option is None:
+    def on_apply_template(e):
+        idx = _find_script_index(scripts, draft)
+        if idx is None:
+            show_message("请先选择脚本", title="应用脚本模板")
             return
-        is_flag = option.kind == ParamKind.FLAG
-        new_param = TaskParam(
-            name=option.name,
-            source=ParamSource.OPTION,
-            kind=option.kind,
-            value=(
-                "false"
-                if is_flag
-                else r"Reports\{key}_{datetime}.html"
-                if option.name == "--html"
-                else ""
-            ),
-            choices=list(option.choices),
-        )
-        set_draft(replace(draft, params=[*draft.params, new_param]))
+        template = scripts[idx].param_template_copy()
+        if not template:
+            show_message("该脚本未配置预设参数模板（可在脚本页为脚本配置）", title="应用脚本模板")
+            return
+        set_draft(replace(draft, params=template))
+
+    def on_option_add(param):
+        set_draft(replace(draft, params=[*draft.params, param]))
 
     cb = {
         "field": on_field,
@@ -932,6 +775,7 @@ def TaskView():
         "param_kind": on_param_kind,
         "param_add": on_param_add,
         "param_remove": on_param_remove,
+        "apply_template": on_apply_template,
         "option_add": on_option_add,
         "save": on_save,
         "cancel": on_cancel,

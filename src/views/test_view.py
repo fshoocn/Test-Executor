@@ -98,7 +98,6 @@ def _open_logs_dialog(page, lines: list[str]) -> None:
 
     dialog = AdaptiveDialog(
         modal=True,
-        variant=shad.DialogVariant.ALERT,
         title=ft.Text(
             f"执行日志（{len(lines)} 行）",
             size=18,
@@ -118,6 +117,7 @@ def _open_logs_dialog(page, lines: list[str]) -> None:
             min_width=420,
             min_height=260,
         ),
+        size_key="test.run_log",
     )
     page.show_dialog(dialog)
 

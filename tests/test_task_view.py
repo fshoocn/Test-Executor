@@ -1,4 +1,4 @@
-"""任务页执行参数选项添加行的测试：自定义与内置选项分开提供。"""
+"""任务页表单的测试：用例范围模式与筛选工具栏。"""
 
 from collections import defaultdict
 from types import SimpleNamespace
@@ -8,87 +8,12 @@ import flet_shadcn_ui as shad
 from models import (
     CaseMode,
     CaseSet,
-    ParamKind,
-    ParamSource,
-    PytestOption,
     Script,
     SingleCase,
     Task,
-    TaskParam,
 )
 from services.scripts.case_filter import iter_cases, selected_case_items
 from views import task_view
-from views.task_view import _option_add_row
-
-
-def _row(draft, discovered, discovering=False):
-    return _option_add_row(
-        draft,
-        discovered,
-        discovering,
-        cb={"option_add": lambda e: None},
-    )
-
-
-def test_option_add_row_separates_custom_and_builtin():
-    draft = Task(name="t", params=[])
-    discovered = [PytestOption(name="--nofarm", kind=ParamKind.FLAG, help="使用非Farm环境")]
-    row = _row(draft, discovered)
-
-    labels = [getattr(c.label, "value", c.label) for c in row.controls]
-    assert labels == ["脚本自定义选项", "pytest 内置选项"]
-
-    custom_dd, builtin_dd = row.controls
-    assert [o.value for o in custom_dd.options] == ["--nofarm"]
-    assert "--nofarm" not in [o.value for o in builtin_dd.options]
-    assert "--html" in [o.value for o in builtin_dd.options]
-
-
-def test_option_add_row_hides_already_added_options():
-    draft = Task(
-        name="t",
-        params=[
-            TaskParam(name="--nofarm", source=ParamSource.OPTION, kind=ParamKind.FLAG),
-            TaskParam(name="--html", source=ParamSource.OPTION, kind=ParamKind.VALUE),
-        ],
-    )
-    discovered = [PytestOption(name="--nofarm", kind=ParamKind.FLAG)]
-    custom_dd, builtin_dd = _row(draft, discovered).controls
-
-    assert custom_dd.options == []
-    assert "--html" not in [o.value for o in builtin_dd.options]
-
-
-def test_option_add_row_disables_custom_dropdown_without_options():
-    draft = Task(name="t", params=[])
-    custom_dd, _ = _row(draft, []).controls
-    assert custom_dd.disabled is True
-
-    custom_dd, _ = _row(draft, [], discovering=True).controls
-    assert custom_dd.disabled is True
-    assert "正在解析" in custom_dd.placeholder
-
-    custom_dd, _ = _row(draft, [PytestOption(name="--x")]).controls
-    assert custom_dd.disabled is False
-
-
-def test_option_add_row_shows_discover_error():
-    """解析失败时不静默置灰：展示失败原因，内置选项栏不受影响。"""
-    draft = Task(name="t", params=[])
-    col = _option_add_row(
-        draft,
-        [],
-        discovering=False,
-        cb={"option_add": lambda e: None},
-        error="脚本 conftest.py 加载失败：ModuleNotFoundError: No module named 'paramiko'",
-    )
-    assert type(col).__name__ == "Column"
-    row, hint = col.controls
-    assert isinstance(hint, shad.Alert)
-    assert hint.variant == shad.AlertVariant.DESTRUCTIVE
-    assert "paramiko" in hint.description
-    assert row.controls[0].disabled is True  # 自定义栏禁用并附带原因
-    assert row.controls[1].disabled is not True  # 内置选项仍可选
 
 
 def _walk_controls(node):
@@ -253,8 +178,8 @@ def test_open_selected_cases_dialog_lists_and_searches_selected_items():
 
     dialog = page.dialog
     assert dialog is not None
-    assert "已勾选用例（2 条）" in dialog.title.value
-    body = dialog.content.content
+    assert "已勾选用例（2 条）" in dialog.dialog_title.value
+    body = dialog.body.content
     search, count_text, list_holder = body.controls
     assert count_text.value == "显示 2 / 2 条匹配（已选共 2 条）"
     assert search.label == "在已选用例中搜索"

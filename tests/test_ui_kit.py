@@ -6,6 +6,7 @@ import flet as ft
 import flet_shadcn_ui as shad
 from flet.controls import context as flet_context
 
+from services.common import ui_store
 from views import ui_kit
 
 
@@ -170,12 +171,78 @@ def test_confirm_dialog_uses_content_sized_body():
 
     dialog = page.dialog
     assert dialog is not None
-    assert isinstance(dialog, shad.Dialog)
-    assert dialog.title.value == "删除脚本"
-    assert dialog.content.height <= 60
-    assert dialog.content.width <= 520
+    assert isinstance(dialog, ft.AlertDialog)
+    assert dialog.dialog_title.value == "删除脚本"
+    assert dialog.body.height <= 60
+    assert dialog.body.width <= 520
 
-    dialog.actions[1].on_click(None)  # 确认删除
+    dialog.dialog_actions[1].on_click(None)  # 确认删除
     assert confirmed == [True]
     assert page.popped is True
     assert page.on_resize is None
+
+
+def test_dialog_resize_is_optional(monkeypatch):
+    """对话框手动调整宽高为可选项：关闭时无拖拽热区、保持固定尺寸。"""
+    monkeypatch.setattr(ui_store, "get_dialog_size", lambda key: None)
+    page = _FakePage()
+
+    fixed_body = ft.Container()
+    fixed = ui_kit.AdaptiveDialog(content=fixed_body)
+    fixed.fit_content(page, lambda w, h: (400, 300), resizable=False)
+    assert fixed.body is fixed_body  # 内容原样
+    assert fixed._resize_handles == {}  # 无拖拽热区
+    assert (fixed_body.width, fixed_body.height) == (400, 300)
+
+    body = ft.Container()
+    dialog = ui_kit.AdaptiveDialog(content=body)
+    dialog.fit_content(page, lambda w, h: (400, 300), size_key="t.handle")
+    assert dialog.body is body
+    # 可调：四边 + 四角共 8 个拖拽热区
+    assert set(dialog._resize_handles) == {"n", "s", "e", "w", "nw", "ne", "sw", "se"}
+
+
+def test_dialog_chrome_is_folded_into_content():
+    """标题/按钮只在自绘内容里渲染一份（外壳字段为空，避免重复渲染）。"""
+    dialog = ui_kit.AdaptiveDialog(
+        title=ft.Text("标题"),
+        content=ft.Container(),
+        actions=[ft.TextButton("保存"), ft.TextButton("取消")],
+    )
+    assert dialog.dialog_title.value == "标题"
+    assert len(dialog.dialog_actions) == 2
+    assert dialog.title is None  # 外壳字段为空：标题/按钮只渲染一份
+    assert dialog.actions == []
+    # 内容零边距：拖拽热区才能贴住卡片边框（传 0 会被忽略回退默认 24）
+    assert dialog.content_padding == ft.Padding(left=0, top=0, right=0, bottom=0)
+
+
+def test_dialog_drag_resize_remembers_size(monkeypatch):
+    """角落/边缘拖拽按方向缩放并在结束时记住尺寸；记住的尺寸优先于默认测量值。"""
+    saved = []
+    monkeypatch.setattr(ui_store, "get_dialog_size", lambda key: (640, 480))
+    monkeypatch.setattr(
+        ui_store, "set_dialog_size", lambda k, w, h: saved.append((k, w, h))
+    )
+    page = _FakePage()
+    body = ft.Container()
+    dialog = ui_kit.AdaptiveDialog(content=body)
+    dialog.fit_content(page, lambda w, h: (400, 300), size_key="t.drag")
+    assert (body.width, body.height) == (640, 480)  # 记忆尺寸优先
+
+    # 右下角：同时加宽加高
+    se = dialog._resize_handles["se"]
+    se.on_pan_start(SimpleNamespace(global_position=SimpleNamespace(x=0, y=0)))
+    se.on_pan_update(SimpleNamespace(global_position=SimpleNamespace(x=100, y=60)))
+    assert (body.width, body.height) == (740, 540)
+    assert page.updates == 1
+    se.on_pan_end(None)
+    assert saved == [("t.drag", 740, 540)]
+
+    # 左边缘：向右拖 = 缩窄
+    west = dialog._resize_handles["w"]
+    west.on_pan_start(SimpleNamespace(global_position=SimpleNamespace(x=0, y=0)))
+    west.on_pan_update(SimpleNamespace(global_position=SimpleNamespace(x=40, y=0)))
+    assert (body.width, body.height) == (700, 540)
+    west.on_pan_end(None)
+    assert saved[-1] == ("t.drag", 700, 540)
