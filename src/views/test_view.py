@@ -51,6 +51,15 @@ def _status_text(status: RunStatus) -> ft.Control:
     return shad.Badge(label, variant=shad.BadgeVariant.SECONDARY)
 
 
+def _format_duration(seconds: float) -> str:
+    """任务耗时格式化为 ``天:时:分:秒``，如 0:0:0:23、0:1:23:59、23:23:23:23。"""
+    total = max(0, int(seconds or 0))
+    days, remainder = divmod(total, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{days}:{hours}:{minutes}:{secs}"
+
+
 def _paths_cell(row) -> ft.Control:
     """报告/日志单元格：两行小字路径，超宽省略并通过悬停提示查看完整路径。"""
     t = row.data
@@ -61,12 +70,17 @@ def _paths_cell(row) -> ft.Control:
             value,
             size=11,
             no_wrap=True,
+            max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
-            selectable=True,
             tooltip=path or None,
+            text_align=ft.TextAlign.CENTER,
         )
 
-    return ft.Column([path_text(t.report_path), path_text(t.log_dir)], spacing=0)
+    return ft.Column(
+        [path_text(t.report_path), path_text(t.log_dir)],
+        spacing=0,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+    )
 
 
 def _open_logs_dialog(page, lines: list[str]) -> None:
@@ -197,12 +211,24 @@ def TestView():
         content.append(
             DataTable(
                 columns=[
-                    TableColumn("任务", "name", width=160, fill=True),
-                    TableColumn("状态", "status", width=90, formatter=lambda r: _status_text(r.data.status)),
-                    TableColumn("用例（通过/失败/总）", "cases", width=160, align="center"),
-                    TableColumn("耗时(秒)", "duration", width=90, align="end"),
-                    TableColumn("报告/日志", "paths", width=220, formatter=_paths_cell),
-                    TableColumn("说明", "message", width=200, fill=True),
+                    TableColumn("任务", "name", width=160, fill=True, align="center"),
+                    TableColumn(
+                        "状态",
+                        "status",
+                        width=90,
+                        align="center",
+                        formatter=lambda r: _status_text(r.data.status),
+                    ),
+                    TableColumn("用例（通过/失败/总）", "cases", width=200, align="center"),
+                    TableColumn("耗时（天:时:分:秒）", "duration", width=170, align="center"),
+                    TableColumn(
+                        "报告/日志",
+                        "paths",
+                        width=220,
+                        align="center",
+                        formatter=_paths_cell,
+                    ),
+                    TableColumn("说明", "message", width=200, fill=True, align="center"),
                 ],
                 rows=[
                     TableRow(
@@ -210,7 +236,7 @@ def TestView():
                         values={
                             "name": t.name,
                             "cases": f"{t.passed} / {t.failed} / {t.total}",
-                            "duration": f"{t.duration:g}",
+                            "duration": _format_duration(t.duration),
                             "message": t.message,
                         },
                         data=t,
